@@ -1,0 +1,37 @@
+{
+  "checked_at": "2026-10-09T20:18:42.584993+08:00",
+  "local_root": "tests/Memo_Template",
+  "remote_project_url": null,
+  "remote_project_url_note": "Private project URL redacted for publication.",
+  "download_method": "Chrome Overleaf File > Download > Download as source (.zip)",
+  "snapshot_archive": "/private/tmp/overleaf-sync-audit-20261009.zip",
+  "archive_sha256": "cc7d53d7fe3f9001af16fb3048ac1ea86257efb10739a348deca6cfeb53cc5d4",
+  "same_path_set": true,
+  "files": [
+    {
+      "path": "Overleaf-logo.jpg",
+      "local_bytes": 103457,
+      "downloaded_bytes": 103457,
+      "byte_equal": true,
+      "local_sha256": "2679c24c368339dbe1dac5a07c46c8db9ea2a3363c89c1b944716397e34433cc",
+      "downloaded_sha256": "2679c24c368339dbe1dac5a07c46c8db9ea2a3363c89c1b944716397e34433cc"
+    },
+    {
+      "path": "main.tex",
+      "local_bytes": 576,
+      "downloaded_bytes": 576,
+      "byte_equal": true,
+      "local_sha256": "b311ff10a52be4a1951f98885342d61bf05b2c2b8d9190a6a091ba13501ac588",
+      "downloaded_sha256": "b311ff10a52be4a1951f98885342d61bf05b2c2b8d9190a6a091ba13501ac588"
+    },
+    {
+      "path": "texMemo.cls",
+      "local_bytes": 1968,
+      "downloaded_bytes": 1968,
+      "byte_equal": true,
+      "local_sha256": "db3bbd625a97e90d343a2831e354e4d28f6ab247aafa4888a81fb0b11cda155d",
+      "downloaded_sha256": "db3bbd625a97e90d343a2831e354e4d28f6ab247aafa4888a81fb0b11cda155d"
+    }
+  ],
+  "scope": "Downloaded snapshot only. No write/sync/concurrency tests. No claim of atomic server snapshot or no pending browser edits."
+}

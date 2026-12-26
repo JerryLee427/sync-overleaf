@@ -1,0 +1,23 @@
+{
+  "files": [
+    {
+      "path": "main.tex",
+      "bytes": 576,
+      "sha256": "b311ff10a52be4a1951f98885342d61bf05b2c2b8d9190a6a091ba13501ac588",
+      "copyEqual": true
+    },
+    {
+      "path": "texMemo.cls",
+      "bytes": 1968,
+      "sha256": "db3bbd625a97e90d343a2831e354e4d28f6ab247aafa4888a81fb0b11cda155d",
+      "copyEqual": true
+    },
+    {
+      "path": "Overleaf-logo.jpg",
+      "bytes": 103457,
+      "sha256": "2679c24c368339dbe1dac5a07c46c8db9ea2a3363c89c1b944716397e34433cc",
+      "copyEqual": true
+    }
+  ],
+  "totalBytes": 106001
+}

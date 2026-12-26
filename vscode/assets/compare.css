@@ -1,0 +1,117 @@
+body {
+  --left-bg: color-mix(in srgb, var(--local) 8%, transparent);
+  --right-bg: color-mix(in srgb, var(--cloud) 8%, transparent);
+  --left-mark: color-mix(in srgb, var(--local) 28%, transparent);
+  --right-mark: color-mix(in srgb, var(--cloud) 28%, transparent);
+  background: var(--vscode-editor-background, var(--vscode-sideBar-background, #fff));
+}
+.mast {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--vscode-editor-background, var(--vscode-sideBar-background, #fff));
+  border-bottom: 1px solid var(--rule);
+}
+.toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 15px;
+}
+.title, .navigation, .decisionBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+h1 { font-size: 15px; }
+.title { flex-wrap: nowrap; min-width: 0; }
+.title h1 { white-space: nowrap; }
+.title #status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#statusDetail { margin: 0; padding: 0 15px 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.navigation { color: var(--quiet); white-space: nowrap; flex-shrink: 0; }
+.navigation button { min-width: 30px; padding: 3px 7px; }
+.choiceGrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.choiceCell { padding: 0 15px 5px; }
+.choiceCell + .choiceCell { border-left: 1px solid var(--rule); }
+.choiceCell button { width: min(100%, 230px); min-height: 30px; padding: 4px 7px; }
+.decisionBar { padding: 2px 15px 6px; gap: 6px; }
+.decisionBar #prompt { color: var(--quiet); margin-right: 2px; }
+.decisionBar button { padding: 3px 8px; }
+#push { color: var(--local); border-color: color-mix(in srgb, var(--local) 45%, var(--rule)); }
+#pull { color: var(--cloud); border-color: color-mix(in srgb, var(--cloud) 45%, var(--rule)); }
+#selected { color: var(--quiet); }
+.columns, .text-row, .fallback { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.column {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 7px;
+  padding: 7px 15px;
+  min-height: 38px;
+}
+.column + .column, .cell + .cell, .fallback-file + .fallback-file { border-left: 1px solid var(--rule); }
+.badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  min-height: 23px;
+  padding: 1px 8px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+.column.local .badge { color: var(--local); background: var(--left-bg); }
+.column.remote .badge { color: var(--cloud); background: var(--right-bg); }
+.path { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.column .muted {
+  flex-shrink: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  white-space: nowrap;
+}
+#content { padding-bottom: 32px; }
+.cell {
+  display: grid;
+  grid-template-columns: 4em minmax(0, 1fr);
+  font: var(--vscode-editor-font-size, 13px)/1.6 var(--vscode-editor-font-family, ui-monospace, monospace);
+}
+.cell.blank { background: var(--wash); }
+.changed .cell.local:not(.blank) { background: var(--left-bg); }
+.changed .cell.remote:not(.blank) { background: var(--right-bg); }
+.line-number {
+  padding: 0 10px 0 4px;
+  text-align: right;
+  color: var(--vscode-editorLineNumber-foreground, var(--quiet));
+  user-select: none;
+}
+.line-text {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-right: 10px;
+  tab-size: 4;
+}
+mark.inline-change { color: inherit; border-radius: 2px; }
+.local mark.inline-change { background: var(--left-mark); }
+.remote mark.inline-change { background: var(--right-mark); }
+.ending { color: var(--warning); font: 11px var(--vscode-font-family, system-ui); margin-left: 5px; }
+.fallback-file {
+  margin: 0;
+  padding: 10px 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--vscode-editor-font-size, 13px)/1.6 var(--vscode-editor-font-family, ui-monospace, monospace);
+  tab-size: 4;
+}
+@media (max-width: 560px) {
+  .toolbar { padding: 7px 8px; }
+  #statusDetail { padding: 0 8px 6px; }
+  .column { padding: 6px 8px; }
+  .choiceCell { padding: 0 8px 5px; }
+  .decisionBar { padding: 2px 8px 6px; }
+  .cell { grid-template-columns: 2.8em minmax(0, 1fr); }
+  .line-number { padding-right: 5px; }
+}

@@ -1,0 +1,29 @@
+# Local system metadata
+.DS_Store
+Thumbs.db
+
+# JavaScript build and test output
+node_modules/
+.wxt/
+.output/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# Local projects used for manual browser sync tests
+/tests/local-projects/
+
+# Local secrets and optional Python tooling
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+
+# Local editor state
+.idea/
+.vscode/
+/.codex/config.toml

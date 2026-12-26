@@ -1,0 +1,226 @@
+body {
+  background: var(--vscode-sideBar-background);
+}
+main {
+  padding: 16px clamp(10px, 6vw, 18px);
+  container-type: inline-size;
+}
+.syncFolder {
+  padding-block-end: 11px;
+  margin-block-end: 14px;
+  border-block-end: 1px solid var(--rule);
+}
+.syncFolderLabel {
+  display: block;
+  color: var(--quiet);
+  font-size: .9em;
+}
+.syncFolderButton {
+  justify-content: start;
+  inline-size: 100%;
+  padding: 4px 1px;
+  text-align: start;
+}
+.syncFolderButton svg { color: var(--link); }
+.syncFolderPath {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.syncFolderChange { color: var(--link); flex: none; }
+.syncFolderFailure { margin: 4px 0 0; font-size: .9em; }
+h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--tone, var(--fg));
+  font-size: 1.16em;
+}
+.signal {
+  inline-size: 8px;
+  block-size: 8px;
+  flex: none;
+  margin-inline: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 13%, transparent);
+}
+.mode {
+  color: var(--quiet);
+  font-size: 0.94em;
+  margin: 3px -4px 12px;
+  padding: 2px 4px;
+  text-align: start;
+}
+p {
+  margin-block: 6px 14px;
+}
+.failure {
+  color: var(--danger);
+}
+.wide {
+  inline-size: 100%;
+  min-block-size: 31px;
+}
+.switchConnection {
+  margin-block-start: 8px;
+}
+.times {
+  font-variant-numeric: tabular-nums;
+  color: var(--quiet);
+  display: grid;
+  gap: 5px;
+  font-size: 0.92em;
+  margin-block: 14px 17px;
+}
+.times > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+time {
+  color: var(--fg);
+}
+.sectionTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-block-start: 1px solid var(--rule);
+  padding-block: 14px 7px;
+}
+h3,
+.manage {
+  font-size: 0.95em;
+}
+.manage {
+  color: var(--link);
+  margin-inline-start: auto;
+  padding: 3px 1px;
+}
+.count {
+  font-size: 0.84em;
+  color: var(--quiet);
+  background: var(--wash);
+  padding: 0 6px;
+  border-radius: 9px;
+}
+article.file {
+  margin-block-end: 12px;
+}
+.fileHead {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.fileName {
+  flex: 1 1 auto;
+  justify-content: start;
+  text-align: start;
+  padding: 5px 1px;
+  gap: 6px;
+}
+.fileName svg {
+  color: var(--tone);
+}
+.moreActions {
+  padding: 4px;
+  color: var(--quiet);
+}
+.fileState,
+.remoteName {
+  font-size: 0.93em;
+  padding-inline-start: 23px;
+  color: var(--tone);
+}
+.remoteName {
+  color: var(--quiet);
+}
+.locations {
+  display: grid;
+  gap: 5px;
+  margin-block: 5px 10px;
+}
+.jump {
+  inline-size: 100%;
+  text-align: start;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-inline-start: 3px solid var(--tone);
+  border-radius: 4px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.jump span span {
+  display: block;
+}
+.jump svg {
+  order: 1;
+}
+.jump:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--tone) 16%, transparent);
+}
+.settings {
+  margin-block-start: 8px;
+  justify-content: start;
+  padding-inline: 2px;
+  color: var(--quiet);
+}
+.bindings {
+  display: flex;
+  margin-block-start: 8px;
+  justify-content: start;
+  padding-inline: 2px;
+  color: var(--link);
+}
+.diagnostic { margin: 4px 0 10px; color: var(--muted); overflow-wrap: anywhere; }
+.diagnostic summary { cursor: pointer; }
+@container (inline-size >= 275px) {
+  .times {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .locations {
+    grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  }
+}
+@container (inline-size < 124px) {
+  .count,
+  .fileName svg {
+    display: none;
+  }
+  .fileState,
+  .remoteName {
+    padding-inline-start: 0;
+  }
+}
+.browser .times {grid-template-columns:1fr; margin-bottom:12px}
+.browser .value {color:var(--fg)}
+.browser .mode {max-inline-size:100%}
+.browser .muted {font-size:.94em}
+.browser .direction {margin-block-start:7px}
+.browser header > .wide + .wide {margin-block-start:8px}
+.direction + .direction svg {transform:rotate(180deg)}
+.inlineActions {display:flex; flex-wrap:wrap; justify-content:space-between; margin:-5px 0 9px}
+.inlineActions button {font-size:.92em; color:var(--link); padding:3px 1px}
+.browser .fileName strong,.browser .remoteName {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.browser .fileName strong {overflow-wrap:anywhere}
+.browser .fileState {overflow-wrap:anywhere}
+
+.welcome .wide {padding-inline:2px;font-size:.94em}
+.welcome .optionDescription {
+  margin: 4px 2px 12px;
+  color: var(--quiet);
+  font-size: .9em;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.welcome .optionDescription strong {display: block; color: var(--fg)}
+@container (inline-size < 145px) {
+  .welcome .wide svg {display:none}
+  .browser h2 {font-size:1.05em;gap:6px}
+  .browser .fileName strong {-webkit-line-clamp:3}
+}

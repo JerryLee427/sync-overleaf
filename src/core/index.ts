@@ -1,0 +1,11 @@
+export { validateRelativePath, compareProjectRoots, detectPathCollisions } from './paths';
+export type { RootComparison, PathCollisionOptions, PathCollision } from './paths';
+export { createIgnoreMatcher, DEFAULT_IGNORE_RULES } from './ignore';
+export type { IgnoreMatcher, IgnoreMatch } from './ignore';
+export { decodeText, encodeText } from './text';
+export type { DecodedText } from './text';
+export { reconcileText } from './merge';
+export type { ReconcileTextInput, TextReconciliation } from './merge';
+export { buildTextChanges } from './changes';
+export { chooseBinaryVersion } from './binary';
+export type { BinaryChoiceInput, BinaryChoice, BinaryOrdering, BinaryObservation } from './binary';

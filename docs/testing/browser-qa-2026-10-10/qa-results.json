@@ -1,0 +1,137 @@
+{
+  "numTotalTestSuites": 2,
+  "numPassedTestSuites": 2,
+  "numFailedTestSuites": 0,
+  "numPendingTestSuites": 0,
+  "numTotalTests": 8,
+  "numPassedTests": 8,
+  "numFailedTests": 0,
+  "numPendingTests": 0,
+  "numTodoTests": 0,
+  "snapshot": {
+    "added": 0,
+    "failure": false,
+    "filesAdded": 0,
+    "filesRemoved": 0,
+    "filesRemovedList": [],
+    "filesUnmatched": 0,
+    "filesUpdated": 0,
+    "matched": 0,
+    "total": 0,
+    "unchecked": 0,
+    "uncheckedKeysByFile": [],
+    "unmatched": 0,
+    "updated": 0,
+    "didUpdate": false
+  },
+  "startTime": 1791608691500,
+  "success": true,
+  "testResults": [
+    {
+      "assertionResults": [
+        {
+          "ancestorTitles": [],
+          "fullName": "shows exact text/JPG sizes and independent SHA-256 while all writes stay disabled",
+          "status": "passed",
+          "title": "shows exact text/JPG sizes and independent SHA-256 while all writes stay disabled",
+          "duration": 113.04683299999999,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": [],
+          "fullName": "rejects strict root mismatch, permits flexible precheck, applies ignore/reinclude without deleting",
+          "status": "passed",
+          "title": "rejects strict root mismatch, permits flexible precheck, applies ignore/reinclude without deleting",
+          "duration": 158.40849999999995,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": [],
+          "fullName": "cancelled picker preserves current selection and never prompts for restoration access",
+          "status": "passed",
+          "title": "cancelled picker preserves current selection and never prompts for restoration access",
+          "duration": 157.72345799999994,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": [],
+          "fullName": "cancels an in-flight scan then permits a fresh complete scan",
+          "status": "passed",
+          "title": "cancels an in-flight scan then permits a fresh complete scan",
+          "duration": 157.56845800000008,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": [],
+          "fullName": "reports simulated permission loss and visibility restoration without inventing success",
+          "status": "passed",
+          "title": "reports simulated permission loss and visibility restoration without inventing success",
+          "duration": 106.91787499999987,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": [],
+          "fullName": "keeps one ignore snapshot during scanning and applies edited rules only on the next preview",
+          "status": "passed",
+          "title": "keeps one ignore snapshot during scanning and applies edited rules only on the next preview",
+          "duration": 158.0690000000002,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        }
+      ],
+      "startTime": 1791608691935,
+      "endTime": 1791608692787.069,
+      "status": "passed",
+      "message": "",
+      "name": "tests/browser-qa/console.test.ts"
+    },
+    {
+      "assertionResults": [
+        {
+          "ancestorTitles": [],
+          "fullName": "reproduces repeated tree-too-large from ignored .git while scoped scan succeeds",
+          "status": "passed",
+          "title": "reproduces repeated tree-too-large from ignored .git while scoped scan succeeds",
+          "duration": 992.608084,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": [],
+          "fullName": "detects real disk atomic-save metadata changes and stops after disposal",
+          "status": "passed",
+          "title": "detects real disk atomic-save metadata changes and stops after disposal",
+          "duration": 156.19350000000009,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        }
+      ],
+      "startTime": 1791608691660,
+      "endTime": 1791608692809.1936,
+      "status": "passed",
+      "message": "",
+      "name": "tests/browser-qa/watch-scope.test.ts"
+    }
+  ]
+}

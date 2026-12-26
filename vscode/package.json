@@ -1,0 +1,210 @@
+{
+  "name": "overleaf-file-sync",
+  "displayName": "Overleaf 文件同步",
+  "description": "通过浏览器连接 Overleaf 官网或基于 Overleaf 开发的第三方平台，配对并同步文本文件，也支持 Overleaf Git。",
+  "version": "0.8.2",
+  "publisher": "local-paper-tools",
+  "private": true,
+  "engines": {
+    "vscode": "^1.96.0"
+  },
+  "main": "./dist/extension.cjs",
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "capabilities": {
+    "virtualWorkspaces": false,
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "overleafSync",
+          "title": "Overleaf",
+          "icon": "assets/sync.svg"
+        }
+      ]
+    },
+    "views": {
+      "overleafSync": [
+        {
+          "id": "overleafSync.files",
+          "name": "同步",
+          "type": "webview"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "overleafSync.selectFolder",
+        "title": "选择同步文件夹",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.transfer",
+        "title": "文件传输 · 上传与下载",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.restart",
+        "title": "重新开始 · 解除当前项目绑定",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.backups",
+        "title": "备份管理",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.bindings",
+        "title": "管理绑定 · 查看与解除本机配对",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.connect",
+        "title": "连接或新建项目",
+        "category": "Overleaf Sync",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "overleafSync.sync",
+        "title": "立即同步",
+        "category": "Overleaf Sync",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "overleafSync.manage",
+        "title": "管理文件配对",
+        "category": "Overleaf Sync",
+        "icon": "$(list-selection)"
+      },
+      {
+        "command": "overleafSync.settings",
+        "title": "项目设置与恢复",
+        "category": "Overleaf Sync",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "overleafSync.review",
+        "title": "查看差异与处理冲突",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.browserConnect",
+        "title": "浏览器连接 · Overleaf 或第三方平台",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.browserCheck",
+        "title": "浏览器 · 检查差异",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.browserPull",
+        "title": "浏览器 · 网页 → 本地",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.browserPush",
+        "title": "浏览器 · 本地 → 网页",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.browserArchive",
+        "title": "浏览器 · 人工核对后归档未决记录",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.browserBackups",
+        "title": "浏览器 · 查看写前备份",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.browserDisconnect",
+        "title": "断开浏览器",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.browserProject",
+        "title": "浏览器连接项目 · Overleaf 或第三方平台",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.browserManage",
+        "title": "浏览器项目 · 管理文件配对",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.browserMode",
+        "title": "浏览器项目 · 更改同步模式",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.browserSync",
+        "title": "浏览器项目 · 立即同步",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.browserReview",
+        "title": "浏览器项目 · 逐文件审阅",
+        "category": "Overleaf Sync"
+      },
+      {
+        "command": "overleafSync.browserBatch",
+        "title": "浏览器项目 · 选择文件并同步",
+        "category": "Overleaf Sync"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "overleafSync.browserConnect",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "overleafSync.settings",
+          "when": "view == overleafSync.files",
+          "group": "navigation@4"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "node ../scripts/build-vscode.mjs",
+    "test": "vitest run --config vitest.config.mts",
+    "package": "npm run typecheck && npm run build && node -e \"require('node:fs').mkdirSync('../dist',{recursive:true})\" && vsce package --skip-license --no-dependencies --allow-missing-repository --out ../dist/"
+  },
+  "devDependencies": {
+    "@types/vscode": "1.96.0",
+    "@types/ws": "^8.18.2",
+    "@vscode/vsce": "3.6.2",
+    "esbuild": "0.28.1",
+    "fflate": "0.8.2",
+    "ws": "^8.23.4"
+  },
+  "files": [
+    "dist/extension.cjs",
+    "assets/*.css",
+    "assets/*.svg",
+    "THIRD_PARTY_NOTICES.txt",
+    "README.md",
+    "dist/review.js",
+    "dist/sidebar.js",
+    "dist/compare.js",
+    "dist/pairing.js",
+    "dist/backups.js",
+    "dist/transfer.js"
+  ]
+}

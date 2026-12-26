@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>同步控制台</title></head>
+<body>
+<main>
+  <header><p class="eyebrow">只读能力原型</p><h1>Overleaf–Local Sync</h1><p>本地项目扫描与云端能力诊断。控制台保持打开；恢复后需重新核验。</p></header>
+  <div id="status" role="status" aria-live="polite">未连接 · 云端写入未验证</div>
+  <section aria-labelledby="local-heading"><h2 id="local-heading">本地项目</h2><p>仅读取用户选择目录中已保存的文件。不会读取本地编辑器的未保存缓冲区。</p><button id="choose-root">选择本地目录</button><button id="scan" disabled>重新扫描</button><button id="stop-scan" disabled>取消扫描</button><p id="local-summary">尚未选择目录</p><p id="watch-summary">变化检测未启动</p></section>
+  <section aria-labelledby="scope-heading"><h2 id="scope-heading">连接名称与范围</h2>
+    <label>连接模式<select id="mode"><option value="strict">严格模式：根目录名 = 项目标题</option><option value="root-name-flexible">宽松模式：允许根目录名不同</option></select></label>
+    <p>两种模式内部相对路径及文件名均须一致。</p>
+    <label>Overleaf 项目标题（仅供名称预检）<input id="project-title" autocomplete="off" placeholder="从 Overleaf 页面核对标题"></label><p id="root-comparison">等待本地目录与项目标题</p>
+    <label>忽略规则<select id="ignore-mode"><option value="defaults">默认规则 + 项目追加</option><option value="custom">完全自定义</option></select></label>
+    <label>项目规则（根级 gitignore 风格）<textarea id="ignore-rules" rows="5" placeholder="# 例如&#10;build/"></textarea></label>
+    <details><summary>默认排除规则</summary><pre id="default-rules"></pre></details>
+    <button id="preview-scope" disabled>应用规则并重新扫描</button><label class="import">导入 .overleaf-syncignore<input id="import-ignore" type="file" accept=".overleaf-syncignore,text/plain"></label><button id="export-ignore">导出当前规则</button>
+    <p>规则变更仅更新扫描预览。现有 .gitignore 不会自动加载；PDF、.bbl、.bib、.cls、.sty 默认纳入。</p>
+  </section>
+  <section aria-labelledby="cloud-heading"><h2 id="cloud-heading">Overleaf 能力</h2><label>已打开的项目标签页<select id="project-tab"><option value="">尚未读取标签页</option></select></label><button id="refresh-tabs">刷新标签页清单</button><button id="diagnose" disabled>诊断能力</button><p id="cloud-summary">未诊断；项目身份、文档身份及服务器保存确认均待验证。</p><div id="capabilities"></div></section>
+  <section aria-labelledby="manifest-heading"><h2 id="manifest-heading">扫描清单</h2><p id="scan-counts">纳入 0 · 排除 0 · 不可读尚未检查</p><div class="table-scroll"><table><thead><tr><th>相对路径</th><th>范围</th><th>字节</th><th>SHA-256 / 错误</th></tr></thead><tbody id="files"></tbody></table></div></section>
+  <section aria-labelledby="write-heading"><p id="recovery-summary">正在检查本机恢复记录…</p><h2 id="write-heading">连接与同步</h2><button disabled id="connect">建立连接</button><button disabled id="sync">立即同步</button><p>当前未完成云端文件树读取、稳定内容核验、文档身份和保存确认验证，无法建立有效连接或进行写入。</p><p>自动同步尚未开放。真实目录授权、句柄重启恢复、页面冻结、未打开文档、评论与 Track Changes 兼容性均需独立验证。</p></section>
+</main><script type="module" src="./main.ts"></script>
+</body></html>

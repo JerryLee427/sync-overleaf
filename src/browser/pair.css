@@ -1,0 +1,244 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fff;
+  --fg: #252a31;
+  --muted: #596475;
+  --line: #dce1e8;
+  --blue: #1467b9;
+  --hover: #095ca8;
+  --good: #08735f;
+  --bad: #b5322e;
+  font:
+    14px/1.55 system-ui,
+    sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1f1f1f;
+    --fg: #e6e7ea;
+    --muted: #b2b8c3;
+    --line: #45474d;
+    --blue: #1263aa;
+    --hover: #1874c5;
+    --good: #68d6bd;
+    --bad: #ff948b;
+  }
+}
+* {
+  box-sizing: border-box;
+  min-inline-size: 0;
+}
+body {
+  font:inherit;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+main {
+  max-inline-size: 620px;
+  margin: clamp(16px, 5vh, 56px) auto;
+  padding-inline: clamp(16px, 4vw, 28px);
+}
+header,
+.entry,
+.tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+header {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+header span:first-child,
+label,
+h1,
+h2 {
+  font-weight: 600;
+  color: var(--fg);
+}
+header,
+#help,
+footer,
+small {
+  color: var(--muted);
+  font-size: 13px;
+}
+h1 {
+  font-size: 21px;
+  margin: 17px 0 10px;
+}
+#doc {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  font-size: 13px;
+}
+#doc span {
+  color: var(--muted);
+}
+#doc code {
+  font:
+    13px/1.55 ui-monospace,
+    Menlo,
+    monospace;
+}
+#doc strong {
+  font-weight: 600;
+  font-size: 14px;
+  max-block-size: 3.1em;
+  overflow: auto;
+}
+p {
+  margin: 8px 0;
+}
+#status {
+  margin: 12px 0 16px;
+}
+#experimental {
+  color: var(--bad);
+  font-size: 13px;
+}
+#status:empty {
+  display: none;
+}
+#result::before,
+#status::before {
+  content: '';
+  display: inline-block;
+  background: currentColor;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin: 0 8px 2px 1px;
+}
+[data-tone='good'] {
+  color: var(--good);
+}
+[data-tone='bad'],
+#failureBox {
+  color: var(--bad);
+}
+input,
+button {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 12px;
+}
+.entry input {
+  flex: 1;
+  min-width: 0;
+}
+fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0 0 16px;
+}
+legend { font-weight: 600; margin-bottom: 6px; }
+.scope-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.scope-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  margin: 0;
+  cursor: pointer;
+}
+.scope-option:has(input:checked) { border-color: var(--blue); }
+.scope-option input { margin: 4px 0 0; accent-color: var(--blue); }
+.scope-option span { display: grid; }
+.scope-option small { font-weight: 400; }
+button,
+summary {
+  cursor: pointer;
+}
+form button {
+  background: var(--blue);
+  border-color: transparent;
+  color: white;
+  font-weight: 500;
+  flex: none;
+}
+button:hover,
+summary:hover {
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+form button:hover {
+  background: var(--hover);
+}
+:focus-visible {
+  outline: 2px solid #3899ed;
+  outline-offset: 2px;
+}
+.entry {
+  margin-block-start: 6px;
+}
+section,
+footer {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 14px;
+}
+h2 {
+  font-size: 15px;
+  margin: 0;
+}
+.tools {
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.tools button {
+  padding: 4px 10px;
+  font-size: 13px;
+}
+summary {
+  padding: 5px 0;
+  font-weight: 500;
+}
+pre {
+  color: var(--fg);
+  white-space: pre-wrap;
+  font:
+    12px/1.5 ui-monospace,
+    Menlo,
+    monospace;
+}
+footer {
+  padding-bottom: 16px;
+}
+@media (max-width: 480px) {
+  header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+}
+@media (max-width: 410px) {
+  main {
+    margin-top: 12px;
+  }
+  h1 {
+    font-size: 19px;
+    margin: 10px 0;
+  }
+  #doc {
+    gap: 3px 9px;
+  }
+}
+@media (forced-colors: active) {
+  button,
+  input {
+    border-color: ButtonText;
+  }
+}

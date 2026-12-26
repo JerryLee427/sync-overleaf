@@ -1,0 +1,156 @@
+body {
+  --fg: var(--vscode-foreground, #262a32);
+  --quiet: var(--vscode-descriptionForeground, #626c7a);
+  --rule: var(
+    --vscode-widget-border,
+    var(--vscode-panel-border, color-mix(in srgb, var(--fg) 16%, transparent))
+  );
+  --wash: color-mix(in srgb, var(--fg) 4%, transparent);
+  --hover: var(--vscode-list-hoverBackground, color-mix(in srgb, var(--fg) 8%, transparent));
+  --local: #175eb6;
+  --cloud: #08735f;
+  --danger: #b5322e;
+  --warning: #995b04;
+  --link: var(--vscode-textLink-foreground, #1765ae);
+}
+.vscode-dark,
+.vscode-high-contrast {
+  --local: #87baff;
+  --cloud: #68d6bd;
+  --danger: #ff948b;
+  --warning: #ffc472;
+}
+.vscode-high-contrast-light,
+.vscode-high-contrast {
+  --rule: var(--vscode-contrastBorder);
+  --local: var(--link);
+  --cloud: var(--fg);
+  --danger: var(--fg);
+  --warning: var(--fg);
+}
+* {
+  box-sizing: border-box;
+  min-inline-size: 0;
+}
+body {
+  padding: 0;
+  margin: 0;
+  color: var(--fg);
+  font: var(--vscode-font-size, 13px)/1.55 var(--vscode-font-family, system-ui);
+  overflow-wrap: anywhere;
+}
+[hidden] {
+  display: none !important;
+}
+h1,
+h2,
+h3,
+p,
+pre {
+  margin: 0;
+}
+h1,
+h2,
+h3,
+strong,
+b {
+  font-weight: 600;
+}
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button,
+summary {
+  cursor: pointer;
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 5px 10px;
+  line-height: 1.45;
+}
+button:not(:disabled):hover,
+summary:hover {
+  background: var(--hover);
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.48;
+}
+button.primary {
+  color: var(--vscode-button-foreground, #fff);
+  background: var(--vscode-button-background, #1467b9);
+  border-color: var(--vscode-button-border, transparent);
+  font-weight: 500;
+}
+button.primary:not(:disabled):hover {
+  background: var(--vscode-button-hoverBackground, #085aa6);
+}
+button.outline {
+  border-color: var(--rule);
+}
+:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder, #287ac6);
+  outline-offset: 1px;
+}
+.icon {
+  inline-size: 16px;
+  block-size: 16px;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  flex: none;
+}
+.icon.more {
+  stroke-width: 3.3;
+}
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.muted {
+  color: var(--quiet);
+}
+.danger {
+  --tone: var(--danger);
+}
+.success {
+  --tone: var(--cloud);
+}
+.warn {
+  --tone: var(--warning);
+}
+.info {
+  --tone: var(--local);
+}
+.quiet {
+  --tone: var(--quiet);
+}
+.tinted {
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 9%, transparent);
+}
+.vscode-high-contrast button,
+.vscode-high-contrast-light button {
+  border-color: var(--rule);
+}
+@media (forced-colors: active) {
+  button {
+    border: 1px solid ButtonText;
+  }
+  mark {
+    outline: 1px solid MarkText;
+  }
+}
