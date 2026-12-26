@@ -4,6 +4,10 @@
 
 **0.8.2** · 桌面版 VS Code 1.96+ · 本地单文件夹工作区 · 非官方扩展
 
+**直接下载**　[VS Code 插件（.vsix）](https://github.com/JerryLee427/sync-overleaf/releases/download/v0.8.2/overleaf-file-sync-0.8.2.vsix) · [Chrome 扩展（.zip）](https://github.com/JerryLee427/sync-overleaf/releases/download/v0.8.2/overleaf-sync-chrome-0.8.2.zip) · [查看版本说明](https://github.com/JerryLee427/sync-overleaf/releases/tag/v0.8.2)
+
+用 Overleaf Git 同步只需下载 VS Code 插件。用浏览器同步请下载并安装两个插件。
+
 [安装插件](#安装插件) · [选择同步文件夹](#选择同步文件夹) · [用 Git 连接](#用-git-连接) · [用浏览器连接](#用浏览器连接) · [文件配对](#文件配对) · [处理差异](#处理差异) · [文件传输](#文件传输) · [备份管理](#备份管理)
 
 ## 选哪种连接
@@ -23,12 +27,12 @@
 
 ## 安装插件
 
-在发布页的附件区（Releases → Assets）或分发者提供的文件中找到下列安装包。两种方式都要安装 VSIX，只有浏览器方式需要第二个包。名称带有 `source` 的压缩包是给开发者用的源码。
+点击下表左侧的链接即可下载。VSIX 文件直接安装，Chrome 的 ZIP 文件需要先解压。若从[发布页](https://github.com/JerryLee427/sync-overleaf/releases/tag/v0.8.2)下载，请在 Assets 中选择对应的安装包，无需下载 Source code 源码包。
 
-| 安装包 | 安装步骤 |
+| 下载安装包 | 安装步骤 |
 | --- | --- |
-| `overleaf-file-sync-0.8.2.vsix` | 打开 VS Code 的「扩展」视图，点右上角「…」→「从 VSIX 安装…」，直接选择这个文件。按提示重新加载窗口，左侧会出现 Overleaf 图标。[VS Code 安装说明](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#install-from-a-vsix) |
-| `overleaf-sync-chrome-0.8.2.zip` | 解压到一个会长期保留的文件夹。在 Chrome 地址栏输入 `chrome://extensions`，打开「开发者模式」，点「加载已解压的扩展程序」，选中**直接包含 `manifest.json` 的目录**。把扩展固定到工具栏，刷新已打开的项目页。[Chrome 加载说明](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) |
+| [VS Code 插件（.vsix）](https://github.com/JerryLee427/sync-overleaf/releases/download/v0.8.2/overleaf-file-sync-0.8.2.vsix) | 打开 VS Code 的「扩展」视图，点右上角「…」→「从 VSIX 安装…」，选择 `overleaf-file-sync-0.8.2.vsix`。按提示重新加载窗口，左侧会出现 Overleaf 图标。[VS Code 安装说明](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#install-from-a-vsix) |
+| [Chrome 扩展（.zip）](https://github.com/JerryLee427/sync-overleaf/releases/download/v0.8.2/overleaf-sync-chrome-0.8.2.zip) | 将 `overleaf-sync-chrome-0.8.2.zip` 解压到一个会长期保留的文件夹。在 Chrome 地址栏输入 `chrome://extensions`，打开「开发者模式」，点「加载已解压的扩展程序」，选中**直接包含 `manifest.json` 的目录**。把扩展固定到工具栏，刷新已打开的项目页。[Chrome 加载说明](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) |
 
 Git 用户请先确认电脑已安装 Git。浏览器用户请使用 Chrome 116 或更高版本，两端安装同一版本、同一站点配置的包。日常使用无需安装 Node.js、关联 GitHub 或手动克隆仓库。
 
