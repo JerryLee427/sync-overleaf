@@ -2,11 +2,11 @@
 
 在 VS Code 写论文，和使用网页版 Overleaf 的合作者交换修改。可以只同步工作区里的论文文件夹，逐行决定哪些修改要保留，也可以单独上传图片、下载 PDF，或从备份中找回旧稿。
 
-**0.8.2** · 桌面版 VS Code 1.96+ · 本地单文件夹工作区 · 非官方扩展
+**源码版本 0.9.1** · 桌面版 VS Code 1.96+ · 本地单文件夹工作区 · 非官方扩展
 
-**直接下载**　[VS Code 插件（.vsix）](https://github.com/JerryLee427/sync-overleaf/releases/download/v0.8.2/overleaf-file-sync-0.8.2.vsix) · [Chrome 扩展（.zip）](https://github.com/JerryLee427/sync-overleaf/releases/download/v0.8.2/overleaf-sync-chrome-0.8.2.zip) · [查看版本说明](https://github.com/JerryLee427/sync-overleaf/releases/tag/v0.8.2)
+**只想看差异？** 在已连接的工作区按 `⌘⇧P`（Windows / Linux 用 `Ctrl+Shift+P`），运行 `Overleaf Sync: 检查差异`。Git 和浏览器项目都支持，检查不会触发同步。
 
-用 Overleaf Git 同步只需下载 VS Code 插件。用浏览器同步请下载并安装两个插件。
+**浏览器连接不再需要配对码。** 首次在两端核对并确认，保存项目配对后，再打开原工作区和对应的 Chrome 项目页就会自动连接并检查差异。两端打开顺序不限。
 
 [安装插件](#安装插件) · [选择同步文件夹](#选择同步文件夹) · [用 Git 连接](#用-git-连接) · [用浏览器连接](#用浏览器连接) · [文件配对](#文件配对) · [处理差异](#处理差异) · [文件传输](#文件传输) · [备份管理](#备份管理)
 
@@ -16,27 +16,29 @@
 | --- | --- | --- |
 | 适用范围 | 官网项目，**需要 Overleaf 会员权益**，以项目拥有者的 Git 权限为准。[官方说明](https://docs.overleaf.com/integrations-and-add-ons/git-integration-and-github-synchronization/git-integration) | 官网及其他基于 Overleaf 二次开发的网站。**无需 Git 会员权益**，需要有权访问项目 |
 | 要安装什么 | VS Code 插件和系统 Git | 同一台电脑上的 VS Code 插件与 Chrome 扩展 |
-| 日常使用 | 可定时同步，无需保持网页打开 | 打开项目页和配对页，从 VS Code 手动发起 |
+| 日常使用 | 可定时同步，无需保持网页打开 | 打开已确认并绑定的本地工作区和对应网页，自动连接并检查差异 |
 | 适合谁 | 已有 Git 权限，想在保存后定期同步 | 没有 Git 权限，或只想临时同步某个文件 |
 
-> 官网的浏览器连接仍属实验功能。**第三方网站的编辑器、权限和保存方式可能不同，不保证同步成功。** 默认安装包可连接官网。其他网站需要[为该站点打包两端](#为第三方网站打包)，无法在连接时随意输入域名。
+> 官网的浏览器连接仍属实验功能。**第三方网站的编辑器、权限和保存方式可能不同，不保证同步成功。** 默认构建可连接官网。其他网站需要[为该站点打包两端](#为第三方网站打包)。
 
 ![左侧为连接入口，中间为 Git 定时同步，右侧为浏览器手动检查](docs/images/connect.png)
 
-*从左到右依次为初次打开、Git 已连接、浏览器已连接。下文界面均以虚构的示例项目演示。*
+*从左到右依次为初次打开、Git 已连接、浏览器已连接。截图为 0.8.2 的虚构示例，当前连接方式见下文。*
 
 ## 安装插件
 
-点击下表左侧的链接即可下载。VSIX 文件直接安装，Chrome 的 ZIP 文件需要先解压。若从[发布页](https://github.com/JerryLee427/sync-overleaf/releases/tag/v0.8.2)下载，请在 Assets 中选择对应的安装包，无需下载 Source code 源码包。
+使用 0.9.1 请先按[构建说明](#为第三方网站打包)生成安装包。构建完成后，安装包位于 `dist/`。仓库 Releases 中的 0.8.2 仍使用配对码，不含上面的通用检查命令。
+
+Overleaf Git 只需安装 VS Code 插件，浏览器连接需要安装同一次构建生成的两个插件。
 
 | 下载安装包 | 安装步骤 |
 | --- | --- |
-| [VS Code 插件（.vsix）](https://github.com/JerryLee427/sync-overleaf/releases/download/v0.8.2/overleaf-file-sync-0.8.2.vsix) | 打开 VS Code 的「扩展」视图，点右上角「…」→「从 VSIX 安装…」，选择 `overleaf-file-sync-0.8.2.vsix`。按提示重新加载窗口，左侧会出现 Overleaf 图标。[VS Code 安装说明](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#install-from-a-vsix) |
-| [Chrome 扩展（.zip）](https://github.com/JerryLee427/sync-overleaf/releases/download/v0.8.2/overleaf-sync-chrome-0.8.2.zip) | 将 `overleaf-sync-chrome-0.8.2.zip` 解压到一个会长期保留的文件夹。在 Chrome 地址栏输入 `chrome://extensions`，打开「开发者模式」，点「加载已解压的扩展程序」，选中**直接包含 `manifest.json` 的目录**。把扩展固定到工具栏，刷新已打开的项目页。[Chrome 加载说明](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) |
+| VS Code 插件 | 打开 VS Code 的「扩展」视图，点右上角「…」→「从 VSIX 安装…」，选择 `overleaf-file-sync-0.9.1.vsix`。按提示重新加载窗口，左侧会出现 Overleaf 图标。[VS Code 安装说明](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#install-from-a-vsix) |
+| Chrome 扩展 | 将 `overleaf-sync-chrome-0.9.1.zip` 解压到一个会长期保留的文件夹。在 Chrome 地址栏输入 `chrome://extensions`，打开「开发者模式」，点「加载已解压的扩展程序」，选中**直接包含 `manifest.json` 的目录**。把扩展固定到工具栏，刷新已打开的项目页。[Chrome 加载说明](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) |
 
 Git 用户请先确认电脑已安装 Git。浏览器用户请使用 Chrome 116 或更高版本，两端安装同一版本、同一站点配置的包。日常使用无需安装 Node.js、关联 GitHub 或手动克隆仓库。
 
-升级时，VS Code 重新安装新版 VSIX。Chrome 把新包解压到原来的扩展目录，确认目录里的 `manifest.json` 已更新，再到 `chrome://extensions` 点该扩展的重新加载按钮，刷新项目页后重新配对。
+升级时，VS Code 重新安装新版 VSIX。Chrome 把新包解压到原来的扩展目录，确认目录里的 `manifest.json` 已更新，再到 `chrome://extensions` 点该扩展的重新加载按钮。刷新项目页。如果是从使用配对码的旧版升级，请按[首次连接流程](#用浏览器连接)确认两端。原有文件配对、同步模式、备份和待核验记录继续保留。
 
 ## 选择同步文件夹
 
@@ -80,15 +82,13 @@ research/
 ## 用浏览器连接
 
 1. 在 Chrome 正常登录目标网站，打开项目，切到「源代码编辑器」，打开 `main.tex` 等文本文件。若只有网页稿，可先下载项目源码 ZIP，解压后用 VS Code 打开包含主文件的目录。
-2. 在 VS Code 的 Overleaf 侧栏点「浏览器连接项目」→「复制配对码」。回到刚才的项目标签页，点击 Chrome 工具栏上的「Overleaf 文件同步 · 连接 VS Code」。
-3. 在新页面核对站点、项目 ID 和文件路径。日常同步选「整个项目」，只临时处理眼前文件就选「仅当前文件」。在 **2 分钟内**粘贴一次性配对码并连接。过期后可重新生成，切勿把配对码发给他人。
-4. 回到 VS Code。整个项目先确认[文件配对](#文件配对)，然后点「检查全部」。仅当前文件则按提示选择对应的本地文件，比较后决定方向。
+2. 在 VS Code 的 Overleaf 侧栏点「浏览器连接项目」。回到刚才的项目标签页，点击 Chrome 工具栏上的「Overleaf 文件同步 · 连接 VS Code」。
+3. 在连接页核对工作区、站点和项目，选择「整个项目」或「仅当前文件」。首次建立信任时，比对 Chrome 连接页和 VS Code 侧栏的标识。两边相同后，在 Chrome 点「继续到 VS Code」，回到 VS Code 点「确认连接」。标识只供比对，无需复制或输入。
+4. 回到 VS Code。首次连接整个项目时，核对并保存[文件配对](#文件配对)。仅连接当前文件时，按提示选择对应的本地文件，再比较两端正文。
 
-<p align="center"><img src="docs/images/browser-pair.png" width="480" alt="Chrome 配对页，核对项目和文件，选整个项目或仅当前文件，检查服务器核对结果"></p>
+之后打开已绑定的 VS Code 工作区和对应的 Chrome 项目页，先开哪一端都可以。项目就绪且能唯一匹配时，侧栏会自动连接并列出差异。Chrome 连接页仅在需要确认、查看详情或排查问题时打开。
 
-*配对码连接的是两个插件。页面下方的「服务器核对」用来判断网页正文是否和服务器保存的版本一致。*
-
-浏览器项目默认「仅检查」。也可切换到「仅接收」或「自动双向」，再点「立即同步」核对清单并确认。**浏览器不会定时写入**。执行时请保留项目页和配对页，暂时不要输入或切换标签。若提示仅可预览，先等待网页保存，核对文件、编辑权限和审阅状态。
+**自动连接和断线恢复只检查差异。** 若要写入，请先审阅文件差异，或选择项目同步模式后点「立即同步」。执行时请保留项目页，暂时不要输入或切换标签。若提示仅可预览，先等待网页保存，核对文件、编辑权限和审阅状态。
 
 ## 文件配对
 
@@ -104,6 +104,14 @@ research/
 持续同步只处理两端都存在的已配对文本。新增章节时先在两端备好文件，或用[文件传输](#文件传输)复制到缺少的一端，再配对。插件不会替你改写 `\input` 或 `\include`。
 
 ## 处理差异
+
+### 只检查差异
+
+保存本地修改，打开 VS Code 命令面板，搜索「检查差异」，选择 **`Overleaf Sync: 检查差异`**。Git 和浏览器项目会在 Overleaf 侧栏列出已配对文件的最新状态。临时连接单个文件时，会直接打开只读对比页。
+
+即使选择了「自动双向」，这条命令也不会推送或接收文件，不会改变 Git 的定时同步安排，也不会清除待核验记录。原有的侧栏按钮、浏览器连接的状态栏入口和 `Overleaf Sync: 浏览器 · 检查差异` 仍可使用。
+
+### 选择要保留的修改
 
 点侧栏里显示「首次待对齐」或冲突的文件。**左侧蓝色为本地，右侧绿色为网页。** 先读两边完整路径，再决定要写入哪一端。
 
@@ -121,7 +129,7 @@ research/
 
 逐处点「确认合并结果」，处理完再「预览全文」→「应用到两端」。还没想好可「保存草稿」。即使处于「仅检查」，主动确认应用也会写入。若审阅期间原文又有变化，先重新检查再合并。
 
-**第一次怎样知道成功了？** 在测试副本的 `main.tex` 中加一行 `% sync check` 并保存。Git 点「立即同步」，浏览器点「检查全部」。在「仅检查」下确认这行出现在左侧，核对网页没有其他新改动后，选「保留本地，推送到网页」。等核验完成，在网页确认内容，再检查一次应显示「已一致」。正式稿件不必加入测试行。
+**怎样试一次只读检查？** 在已配对且两端一致的测试副本中先选择「仅检查」，给本地 `main.tex` 加一行 `% sync check` 并保存。运行 `Overleaf Sync: 检查差异`，在侧栏点开该文件，确认只有左侧多出这一行。关闭对比，撤销测试行并保存，再次检查应显示「已一致」。
 
 ## 连接管理与恢复
 
@@ -131,8 +139,9 @@ research/
 | --- | --- |
 | 文件显示「等待保存」 | 保存已打开的编辑器内容。插件比较的是磁盘上的版本 |
 | Git 提示「需授权」 | 确认项目仍有 Git 权限，在「设置与恢复 → 更新 Git 令牌」中输入新的专用令牌 |
-| 只想暂停一阵 | Git 选「暂停同步」，浏览器可直接断开。断开连接会保留已保存的配对 |
-| 浏览器提示编辑器未就绪，或刚更新扩展 | 等网页保存完成，刷新项目页，重新打开源码，再从项目页点击扩展图标，用新配对码连接 |
+| 只想暂停一阵 | Git 选「暂停同步」。浏览器任一端可断开，本次工作区保持断开，重新打开原工作区后自动恢复。两种操作均保留配对 |
+| 浏览器提示编辑器未就绪，或刚更新扩展 | 等网页保存完成后刷新，打开原项目的源代码文件。已绑定项目会重新检查。若提示需要确认，按首次连接流程处理 |
+| 同一个项目打开了多个网页标签页或 VS Code 窗口 | 在想使用的项目标签页点 Chrome 扩展图标，选择对应的 VS Code 窗口。切换前台标签页不会改变已有连接 |
 | 同一个官网项目想切换连接方式 | 点「切换到浏览器连接」或「切换到 Overleaf Git」。两种方式各自保存配对，切换后先核对差异。第三方网站不支持切到官网 Git |
 | 显示「待核验」 | 先检查原项目和写前备份，核实上次修改有没有送达，避免重复发送。若必须切换，可按提示归档未决记录，结果仍为未知 |
 | 绑定选错，想从头开始 | 在「管理绑定」选中记录，核对后选「解除绑定并重新开始」。两端原文件、历史备份及已保存的草稿会保留，旧操作不会自动重发。解除绑定无法撤回已经写入的内容 |
@@ -162,7 +171,7 @@ research/
 
 ## 为第三方网站打包
 
-普通官网用户可跳过本节。浏览器连接只允许官网和构建时指定的一个 HTTPS 站点。默认包中的 `https://latex.example.org` 只是示例地址。若使用其他基于 Overleaf 二次开发的网站，需从可信来源取得针对该站点的配套安装包，或按下面的方式构建。
+浏览器连接只允许官网和构建时指定的一个 HTTPS 站点。默认构建中的 `https://latex.example.org` 只是示例地址。连接官网时用默认配置构建，使用兼容的第三方网站时按下文指定 HTTPS 站点。
 
 准备 Node.js 24 或更高版本和 npm，在仓库根目录安装依赖。下面以 macOS 或 Linux 终端为例。
 
@@ -183,4 +192,4 @@ OVERLEAF_SYNC_ORIGIN=https://latex.example.org npm run package:pair
 
 [完整使用手册与文件限制](vscode/README.md) · [浏览器连接与站点兼容性](docs/BROWSER_SYNC.md) · [测试记录与验证范围](vscode/TESTING.md)
 
-开发者可运行 `npm test` 和 `npm --prefix vscode test` 检查核心与 VS Code 扩展。打包后，安装 Playwright 所需的 Chromium 再运行 `npm run test:pair` 验证两端配合。根目录的 WXT 构建用于早期原型，发布上述两端插件请用 `npm run package:pair`。
+开发者可运行 `npm test` 和 `npm --prefix vscode test` 检查核心与 VS Code 扩展。打包后，按[离线复测说明](docs/BROWSER_SYNC.md#构建和离线复测)安装 Playwright 所需的 Chromium，再运行 `npm run test:pair` 验证两端配合。根目录的 WXT 构建用于早期原型，构建上述两端插件请用 `npm run package:pair`。

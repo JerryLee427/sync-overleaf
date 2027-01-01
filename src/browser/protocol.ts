@@ -9,8 +9,15 @@ export const SITE =
 export const CLOUD = 'https://www.overleaf.com';
 export const allowedSite = (site: unknown): site is string => site === SITE || site === CLOUD;
 export const EXTENSION_ID = 'knfgfamcennaklfimocpikmclgjhnphe';
-export const SOCKET_PATH = '/overleaf-sync-v1';
+export const SOCKET_PATH = '/overleaf-sync-v7';
+export const HEALTH_PATH = '/overleaf-sync-health';
+export const HEALTH_VERSION_HEADER = 'X-Overleaf-Sync-Version';
+export const VERSION = 7;
+export const PORTS = [42861, 42862, 42863, 42864, 42865, 42866, 42867, 42868] as const;
 export const MAX_FRAME = 4 * 1024 * 1024;
+export const MAX_HANDSHAKE_FRAME = 8192;
+export const MAX_WIRE_FRAME = Math.ceil((MAX_FRAME + 16) / 3) * 4;
+export const PAIRING_TIMEOUT = 120_000;
 export const uuid = (s: unknown): s is string => typeof s === 'string' && /^[a-f0-9-]{36}$/.test(s);
 export const objectId = (s: unknown): s is string => typeof s === 'string' && /^[a-f0-9]{24}$/i.test(s);
 export function project(url: string) {
@@ -147,5 +154,50 @@ export function samePage(a: Page, b: Page) {
   );
 }
 export type Scope = 'project' | 'single';
-export const transcript = (role: 'chrome' | 'code', a: string, b: string, site = SITE, scope: Scope = 'project') =>
-  'overleaf-sync-v1|' + site + '|' + EXTENSION_ID + '|' + role + '|' + a + '|' + b + '|' + scope;
+export type Target = { site: string; projectId: string };
+export type Choice = Target & { scope: Scope; resume?: true };
+export type TrustStore = {
+  get: (key: string) => PromiseLike<string | undefined>;
+  store: (key: string, value: string) => PromiseLike<void>;
+};
+export type Offer = {
+  windowId: string;
+  label: string;
+  manual: boolean;
+  paused: boolean;
+  targets: Target[];
+  allowedScopes: Scope[];
+  trusted: boolean;
+};
+
+export const isScope = (scope: unknown): scope is Scope => scope === 'project' || scope === 'single';
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+export const validTarget = (value: unknown): value is Target =>
+  isRecord(value) && allowedSite(value.site) && objectId(value.projectId);
+export const sameTarget = (a: Target, b: Target) => a.site === b.site && a.projectId === b.projectId;
+export const validChoice = (value: unknown): value is Choice =>
+  isRecord(value) && isScope(value.scope) && (value.resume === undefined || value.resume === true) && validTarget(value);
+
+export function offered(offer: Offer, choice: Choice) {
+  return offer.allowedScopes.includes(choice.scope) &&
+    (offer.paused
+      ? choice.resume === true && !!offer.targets.find((target) => sameTarget(target, choice)) && choice.scope === 'project'
+      : !choice.resume && (offer.manual
+        ? !offer.targets.length || offer.targets.some((target) => sameTarget(target, choice))
+        : choice.scope === 'project' && offer.targets.some((target) => sameTarget(target, choice))));
+}
+
+const projectRequests = new Set([
+  'read', 'apply', 'catalog', 'begin', 'focus', 'finish', 'fetch',
+  'asset-list', 'asset-open', 'asset-read', 'asset-start', 'asset-chunk', 'asset-commit', 'asset-close',
+]);
+export function allowedRequest(scope: Scope, request: unknown): request is Request {
+  if (!isRecord(request) || typeof request.kind !== 'string') return false;
+  return scope === 'single' ? request.kind === 'read' || request.kind === 'apply' : projectRequests.has(request.kind);
+}
+
+export function wireRecord(value: unknown) {
+  if (!isRecord(value)) throw Error('连接数据无效。');
+  return value;
+}

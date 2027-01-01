@@ -18,7 +18,12 @@ export class AssetTab {
   private observed = new Map<string, { version: string; digest: string }>();
   private tabChanges = 0;
   private initialized = false;
-  constructor(private target: chrome.scripting.InjectionTarget, private site: string, private projectId: string) {
+  constructor(
+    private target: chrome.scripting.InjectionTarget,
+    private site: string,
+    private projectId: string,
+    private ensureActive: () => void = () => {},
+  ) {
     if (!allowedSite(site) || !objectId(projectId)) throw Error('项目不受支持。');
   }
   changed() { this.tabChanges++; }
@@ -27,6 +32,7 @@ export class AssetTab {
       await this.io({ action: 'reset' });
       this.initialized = true;
     }
+    this.ensureActive();
     const [result] = await chrome.scripting.executeScript({
       target: this.target, world: 'MAIN', func: () =>
         (window as unknown as { __overleafSyncAssetCatalog: typeof assetCatalog }).__overleafSyncAssetCatalog(),
@@ -39,6 +45,7 @@ export class AssetTab {
     return tree;
   }
   private async io(action: Record<string, unknown>) {
+    this.ensureActive();
     const [result] = await chrome.scripting.executeScript({
       target: this.target, world: 'ISOLATED', func: assetIo, args: [this.site, this.projectId, action],
     });

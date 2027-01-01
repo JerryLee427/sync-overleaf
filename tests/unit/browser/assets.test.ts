@@ -7,7 +7,7 @@ const uuid = '11111111-1111-4111-8111-111111111111';
 const page: Page = { projectId, documentId: fileId, path: 'main.tex', text: '稿件',
   editorEpoch: uuid, generation: 0, blocked: '' };
 
-function fixture() {
+function fixture(ensureActive?: () => void) {
   let hash = 'a'.repeat(64), checkHash = hash, dirty = false, lose = false;
   const calls: string[] = [];
   const tree = {
@@ -30,7 +30,7 @@ function fixture() {
       default: throw Error('unexpected operation');
     }
   } } });
-  return { tab: new AssetTab({ tabId: 1 }, 'https://www.overleaf.com', projectId), calls, tree,
+  return { tab: new AssetTab({ tabId: 1 }, 'https://www.overleaf.com', projectId, ensureActive), calls, tree,
     changeDigest: () => { checkHash = 'b'.repeat(64); },
     changeEditor: () => { dirty = true; }, loseResponse: () => { lose = true; } };
 }
@@ -73,6 +73,17 @@ describe('browser project attachment preflight', () => {
     f.loseResponse();
     expect(await f.tab.handle({ kind: 'asset-commit', id: uuid })).toMatchObject({ kind: 'asset-error', uncertain: true });
     expect(f.calls.filter(c => c === 'commit')).toHaveLength(1);
+  });
+  it('does not dispatch a prepared upload after its browser session ends', async () => {
+    let active = true;
+    const f = fixture(() => { if (!active) throw Error('会话已断开'); });
+    const target = { path: 'fig/new.png', expected: null, size: 3 };
+    expect((await f.tab.handle({ kind: 'asset-start', ...target })).kind).toBe('asset-started');
+    await f.tab.handle({ kind: 'asset-chunk', id: uuid, offset: 0, data: 'AQID' });
+    active = false;
+    expect(await f.tab.handle({ kind: 'asset-commit', id: uuid })).toMatchObject({ kind: 'asset-error' });
+    expect(f.calls).not.toContain('commit');
+    expect(f.calls).not.toContain('folder');
   });
   it('waits for each new folder and transient read errors without repeating writes', async () => {
     const f = fixture(), target = Buffer.from([1, 2, 3]);

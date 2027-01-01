@@ -63,7 +63,7 @@ const project = (rows, mode = '自动双向', extra = {}) => ({
     ...extra,
   },
 });
-const waiting = { kind: 'model', browser: { state: '等待 Chrome 配对', connected: false, project: {} } };
+const waiting = { kind: 'model', browser: { state: '等待 Chrome 连接', connected: false, project: {} } };
 const single = {
   kind: 'model',
   browser: {

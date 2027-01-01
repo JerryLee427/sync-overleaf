@@ -13,7 +13,7 @@ export async function checkBrowser(dir, site = browserSite()) {
     .replace(/./g, (c) => String.fromCharCode(97 + parseInt(c, 16)));
   assert.equal(id, 'knfgfamcennaklfimocpikmclgjhnphe');
   assert.equal(m.manifest_version, 3);
-  assert.deepEqual(m.permissions, ['scripting']);
+  assert.deepEqual(m.permissions, ['scripting', 'alarms']);
   assert.deepEqual(m.host_permissions, [site + '/*', 'https://www.overleaf.com/*']);
   assert.deepEqual(m.content_scripts, [
     {
@@ -26,7 +26,7 @@ export async function checkBrowser(dir, site = browserSite()) {
   assert.equal(m.background.service_worker, 'launch.js');
   assert.equal(
     m.content_security_policy.extension_pages,
-    "default-src 'self'; object-src 'none'; connect-src ws://127.0.0.1:*; frame-ancestors 'none'",
+    "default-src 'self'; object-src 'none'; connect-src ws://127.0.0.1:* http://127.0.0.1:*; frame-ancestors 'none'",
   );
   assert.ok(
     !m.externally_connectable &&
@@ -47,7 +47,11 @@ export async function checkBrowser(dir, site = browserSite()) {
     const text = await readFile(join(dir, name), 'utf8');
     assert.doesNotMatch(
       text,
-      /\beval\s*\(|\bnew\s+Function\s*\(|FixtureProviders|confirmSubmitted|postMessage\(/,
+      /\beval\s*\(|\bnew\s+Function\s*\(|FixtureProviders|confirmSubmitted/,
     );
+    // The page bridge has no message listener or outbound messaging. Only the
+    // worker and its own management page may use the runtime port.
+    const withoutRuntimePort = name === 'editor.js' ? text : text.replace(/\b(?:view\.)?port\.postMessage\(/g, '');
+    assert.doesNotMatch(withoutRuntimePort, /\bpostMessage\s*\(/);
   }
 }

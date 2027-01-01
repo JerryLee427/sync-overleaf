@@ -21,6 +21,7 @@ export class Sidebar implements v.WebviewViewProvider {
   folder?: { relative: string; invalid?: boolean };
   state = '未连接';
   detail?: string;
+  inspectedAt?: number;
   private view?: v.WebviewView;
   private byId = new Map<string, Problem>();
   private lensChange = new v.EventEmitter<void>();
@@ -176,7 +177,7 @@ export class Sidebar implements v.WebviewViewProvider {
         pending: !!b.pending,
         minutes: b.minutes,
         paused: b.paused,
-        last: clock(b.checked),
+        last: clock(this.inspectedAt ?? b.checked),
         next:
           b.paused || b.needsAuth
             ? '—'

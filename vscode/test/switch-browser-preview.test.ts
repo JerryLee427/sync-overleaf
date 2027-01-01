@@ -29,7 +29,7 @@ test('a target project keeps its pairs, invalidates the old base and checks firs
   const file = { path: page.path, documentId: page.documentId };
   const pair = { local: 'a.tex', ...file };
   const link = {
-    connected: true, site: CLOUD, code: 'test', scope: 'project' as const, dispose() {},
+    connected: true, site: CLOUD, projectId: page.projectId, port: 1, scope: 'project' as const, dispose() {}, disconnect() {},
     async request(request: Request): Promise<Outcome> {
       if (request.kind === 'read') return { kind: 'page', snapshot: page };
       if (request.kind === 'catalog') return { kind: 'tree', projectId: page.projectId,
@@ -112,7 +112,7 @@ test('first project pairing after switching saves a single preview binding', asy
   await writeFile(join(root, 'a.tex'), 'local\n');
   const file = { path: 'a.tex', documentId: 'd'.repeat(24) };
   const link = {
-    connected: true, site: CLOUD, code: 'test', scope: 'project' as const, dispose() {},
+    connected: true, site: CLOUD, projectId: 'a'.repeat(24), port: 1, scope: 'project' as const, dispose() {}, disconnect() {},
     async request(request: Request): Promise<Outcome> {
       if (request.kind === 'catalog') return { kind: 'tree', projectId: 'a'.repeat(24),
         files: [file], canOpen: true, excluded: 0 };
@@ -147,7 +147,7 @@ test('single-file switching rechecks against a new baseline', async () => {
   const guard = new BindingGuard(home, root, () => true, false, undefined, undefined, true);
   const sync = new BrowserSync(home, root, 'a.tex', link, () => undefined, guard);
   expect((await sync.check()).base).toBeTruthy();
-  expect(await guard.prepare(CLOUD, page.projectId, false)).toEqual([]);
+  expect(await guard.prepare(CLOUD, page.projectId, 'single')).toEqual([]);
   await guard.activate(CLOUD, page.projectId);
   const fresh = await sync.check();
   expect(fresh.base).toBeUndefined();

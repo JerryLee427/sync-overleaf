@@ -21,7 +21,7 @@
     "check:manifest": "node scripts/check-manifest.mjs",
     "package:browser": "node scripts/package-browser.mjs",
     "package:pair": "npm run typecheck && npm run package:browser && npm --prefix vscode run package",
-    "test:pair": "node --test tests/browser-sync/*.test.mjs"
+    "test:pair": "node --test --test-concurrency=1 tests/browser-sync/*.test.mjs"
   },
   "dependencies": {
     "@noble/hashes": "2.4.0",

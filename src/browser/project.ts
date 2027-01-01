@@ -15,7 +15,7 @@ import {
 export class ProjectTab {
   private batch: undefined | { original: RemoteFile; guard: number; tabChanges: number };
   private tabChanges = 0;
-  readonly log = new NavigationLog();
+
   changed() {
     this.tabChanges++;
   }
@@ -24,6 +24,8 @@ export class ProjectTab {
     readonly id: string,
     readonly site: string,
     private read: (file?: RemoteFile, rescan?: boolean) => Promise<Page>,
+    readonly log = new NavigationLog(),
+    private ensureActive: () => void = () => {},
   ) {
     if (!allowedSite(site)) throw new Error('站点不受支持');
   }
@@ -31,6 +33,7 @@ export class ProjectTab {
     return this.batch?.guard;
   }
   ensure() {
+    this.ensureActive();
     if (this.batch && this.batch.tabChanges !== this.tabChanges) throw new NavigationError('tab');
   }
   private async nav(req: Navigation) {
@@ -161,7 +164,7 @@ export class ProjectTab {
       return { kind: 'ok' };
     } catch (e) {
       const failure = e instanceof NavigationError ? e : new NavigationError(problem);
-      return paused(failure.message + '，请查看 Chrome 配对页的切换诊断。', failure.code);
+      return paused(failure.message + '，请查看 Chrome 连接页的切换诊断。', failure.code);
     } finally {
       if (req.kind === 'finish') this.batch = undefined;
     }

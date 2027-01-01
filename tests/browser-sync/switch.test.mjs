@@ -1,21 +1,23 @@
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
+import { assertConnectionTestPortsFree } from './port-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, realpath, readdir, rm, writeFile } from 'node:fs/promises';
-import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { compileFunction } from 'node:vm';
 import * as childProcess from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
+import { manualOfferAvailable, memoryTrust, waitForManualOffer } from './connect-fixture.mjs';
+
+beforeEach(assertConnectionTestPortsFree);
 
 const require = createRequire(new URL('../../vscode/package.json', import.meta.url));
 const { unzipSync } = require('fflate');
 const { buildSync } = require('esbuild');
-const WebSocket = require('ws');
 const version = require('./package.json').version;
 const cloud = 'https://www.overleaf.com';
-const extensionId = 'knfgfamcennaklfimocpikmclgjhnphe';
 const id = 'abcdef012345abcdef012345';
 const doc = 'bcdef012345abcdef012345a';
 const sha = (value) => createHash('sha256').update(value).digest('hex');
@@ -84,8 +86,8 @@ async function host(fixture, activeGit = false, options = {}) {
     ['overleafSync.binding', id], ['overleafSync.bindingGeneration', fixture.gitBinding.generation],
   ] : []);
   for (const [key, value] of options.workspaceState ?? []) workspaceState.set(key, value);
-  const pairings = [];
-  let answer = '取消', clipboard = '', sidebar, allowPair = true, transferPanel, transferState, reviewPanel, fileDialog, decision, overwriteAllowed = true;
+  const pairings = [], secrets = memoryTrust();
+  let answer = '取消', clipboard = '', sidebar, sidebarModel, allowPair = true, transferPanel, transferState, reviewPanel, fileDialog, decision, overwriteAllowed = true;
   const uri = (o) => ({ ...o, toString: () => o.scheme + ':' + o.path });
   const vscode = {
     QuickPickItemKind: { Separator: -1 }, ThemeColor: class {}, StatusBarAlignment: { Left: 1 },
@@ -106,6 +108,7 @@ async function host(fixture, activeGit = false, options = {}) {
       showQuickPick: async (items) => typeof items[0] === 'string' ? items[0] : items.find((item) => item.key === 'preview'),
       showWarningMessage: async (message, options, ...actions) => {
         warnings.push({ message, detail: options?.detail, actions });
+        if (message === '确认浏览器连接' && !allowPair) return undefined;
         if (/^确认覆盖 \d+ 个文件？$/.test(message)) return overwriteAllowed ? actions[0] : undefined;
         if (message === '更换同步文件夹并断开当前连接？') return answer === '取消' ? undefined : actions[0];
         if (message === '文件传输需要连接整个项目。') return answer === '取消' ? undefined : actions[0];
@@ -113,7 +116,8 @@ async function host(fixture, activeGit = false, options = {}) {
       },
       showInformationMessage: async (message, _options, ...actions) => {
         notices.push(message);
-        return actions[0] === '复制配对码' && !allowPair ? undefined : actions[0];
+        if (message === '确认浏览器连接' && !allowPair) return undefined;
+        return actions[0];
       },
       showErrorMessage: async (error) => { errors.push(String(error)); },
       createWebviewPanel: (type) => {
@@ -152,8 +156,21 @@ async function host(fixture, activeGit = false, options = {}) {
       onDidChangeTextDocument: disposable, onDidCloseTextDocument: disposable },
     commands: { registerCommand: (name, fn) => { commands.set(name, fn); return disposable(); },
       executeCommand: async (name) => {
-        assert.equal(name, 'overleafSync.backups');
+        assert.ok(['overleafSync.backups', 'overleafSync.files.focus'].includes(name), name);
         invoked.push(name);
+        if (name === 'overleafSync.files.focus' && !sidebarModel) {
+          let receive;
+          sidebar.resolveWebviewView({
+            webview: {
+              cspSource: 'test:',
+              asWebviewUri: (value) => value,
+              onDidReceiveMessage: (fn) => { receive = fn; return disposable(); },
+              postMessage: async (model) => { sidebarModel = model; return true; },
+            },
+            onDidDispose: disposable,
+          });
+          await receive({ kind: 'ready' });
+        }
       } },
   };
   const mod = { exports: {} };
@@ -174,9 +191,10 @@ async function host(fixture, activeGit = false, options = {}) {
   }, mod, mod.exports);
   await mod.exports.activate({ subscriptions, extensionUri: uri({ scheme: 'file', path: '/extension' }),
     workspaceState: { get: (key) => workspaceState.get(key), update: async (key, value) => { workspaceState.set(key, value); } },
-    secrets: { get: async () => undefined }, globalStorageUri: { fsPath: fixture.storage } });
+    secrets, globalStorageUri: { fsPath: fixture.storage } });
   return { commands, warnings, errors, notices, invoked, comparisons, pairings, workspaceState, subscriptions, model: () => sidebar.browser,
     gitReady: () => /^上次检查 /.test(sidebar.detail || ''),
+    sidebarModel: () => sidebarModel,
     answer: (value) => { answer = value; }, clipboard: () => clipboard,
     allowPair: (value) => { allowPair = value; },
     confirmOverwrite: (value) => { overwriteAllowed = value; },
@@ -185,18 +203,18 @@ async function host(fixture, activeGit = false, options = {}) {
     reviewPanel: () => reviewPanel,
     choose: (paths) => { fileDialog = paths.map((path) => ({ scheme: 'file', fsPath: path })); },
     transfer: () => transferPanel,
-    close: async () => { await commands.get('overleafSync.browserDisconnect')(); for (const item of subscriptions.reverse()) item?.dispose?.(); await delay(50); } };
+    close: async () => {
+      for (const item of subscriptions.reverse()) item?.dispose?.();
+      await delay(50);
+    },
+  };
 }
 
 // This is an in-process peer for the packaged VSIX. It emulates an online
 // project over loopback and records every request, without launching a browser.
-async function peer(code, { failCatalog = false, scope = 'project', assets = false, nested = false } = {}) {
-  const parsed = /^OL1-(\d+)-([a-f0-9]{64})$/.exec(code);
-  assert.ok(parsed, 'the browser pairing code is present');
-  const socket = new WebSocket('ws://127.0.0.1:' + parsed[1] + '/overleaf-sync-v1', {
-    headers: { Origin: 'chrome-extension://' + extensionId },
-  });
-  const seen = [], b = randomUUID(), epoch = randomUUID();
+async function peer({ failCatalog = false, scope = 'project', assets = false, nested = false, expectDecline = false } = {}) {
+  const candidate = await waitForManualOffer();
+  const seen = [], epoch = randomUUID();
   const assetFiles = new Map([
     ['figures/remote.pdf', { fileId: 'c'.repeat(24), bytes: Buffer.from([37, 80, 68, 70, 0, 255]) }],
   ]);
@@ -205,24 +223,8 @@ async function peer(code, { failCatalog = false, scope = 'project', assets = fal
   const nestedDoc = 'd'.repeat(24);
   const files = [{ documentId: doc, path: 'main.tex' },
     ...(nested ? [{ documentId: nestedDoc, path: 'chapters/intro.tex' }] : [])];
-  let authenticated = false, focused = files[0];
-  const mac = (role, a) => createHmac('sha256', parsed[2])
-    .update(['overleaf-sync-v1', cloud, extensionId, role, a, b, scope].join('|')).digest('base64');
-  let challenge;
-  socket.on('message', (bytes) => {
-    const message = JSON.parse(bytes.toString());
-    if (message.hello) {
-      challenge = message.hello;
-      socket.send(JSON.stringify({ b, site: cloud, scope, proof: mac('chrome', challenge) }));
-      return;
-    }
-    if (message.proof) {
-      assert.equal(message.proof, mac('code', challenge));
-      socket.send(JSON.stringify({ ready: b, version: 6 }));
-      authenticated = true;
-      return;
-    }
-    const request = message.request;
+  let alive = true, focused = files[0];
+  const connected = candidate.connect({ site: cloud, projectId: id, scope }, async () => true, async (request) => {
     seen.push(request.kind);
     const file = request.file ?? focused;
     let result;
@@ -277,10 +279,11 @@ async function peer(code, { failCatalog = false, scope = 'project', assets = fal
       result = { kind: 'ok' };
     }
     else result = { kind: 'stale' };
-    socket.send(JSON.stringify({ id: message.id, result }));
-  });
-  await until(() => authenticated, 'offline browser authentication');
-  return { socket, seen, assetFiles };
+    return result;
+  }, () => { alive = false; });
+  if (expectDecline) await assert.rejects(connected, undefined, 'declining must reject the connection');
+  else await connected;
+  return { get alive() { return alive; }, close: () => candidate.close(), seen, assetFiles };
 }
 
 async function assertArchive(dir, expected) {
@@ -330,6 +333,59 @@ async function assertSurroundingFilesUnchanged(f) {
   assert.equal(await readFile(join(f.manuscript, 'chapters', 'intro.tex'), 'utf8'), 'manuscript chapter\n');
 }
 
+test('palette check refreshes active or paused Git differences without synchronizing', { timeout: 30000 }, async () => {
+  const f = await setup();
+  const bindingFile = join(f.gitDir, 'binding.json');
+  const paper = join(f.root, 'main.tex');
+  const commonText = f.remote();
+  let app;
+  try {
+    app = await host(f);
+    await app.commands.get('overleafSync.check')();
+    assert.match([...app.errors, ...app.notices].join('\n'), /连接/);
+    assert.equal(app.workspaceState.get('overleafSync.binding'), undefined);
+    assert.equal(await manualOfferAvailable(), false);
+    await app.close();
+
+    // Let the regular startup sync establish a baseline while both copies
+    // are equal. The normal interval is one day, so it cannot mask this check.
+    await writeFile(paper, commonText);
+    await writeFile(bindingFile, record({ ...f.gitBinding, paused: false, needsAuth: false }));
+    app = await host(f, true);
+    await waitGitCheck(app);
+    const baseline = await readFile(bindingFile, 'utf8');
+    assert.equal(decode(baseline).mode, 'auto');
+    const changedLocal = commonText + 'local edit\n';
+    await writeFile(paper, changedLocal);
+
+    await app.commands.get('overleafSync.check')();
+    assert.deepEqual(app.errors, []);
+    assert.deepEqual(app.invoked, ['overleafSync.files.focus']);
+    assert.match(app.sidebarModel().state, /有差异/);
+    assert.match(app.sidebarModel().files[0].status, /待推送/);
+    assert.equal(f.remote(), commonText);
+    assert.equal(await readFile(paper, 'utf8'), changedLocal);
+    assert.equal(await readFile(bindingFile, 'utf8'), baseline);
+    await app.close();
+
+    const paused = record({ ...decode(baseline), paused: true });
+    await writeFile(bindingFile, paused);
+    app = await host(f, true);
+    await app.commands.get('overleafSync.check')();
+    assert.deepEqual(app.errors, []);
+    assert.deepEqual(app.invoked, ['overleafSync.files.focus']);
+    assert.equal(app.sidebarModel().project.paused, true);
+    assert.match(app.sidebarModel().files[0].status, /待推送/);
+    assert.equal(f.remote(), commonText);
+    assert.equal(await readFile(paper, 'utf8'), changedLocal);
+    assert.equal(await readFile(bindingFile, 'utf8'), paused);
+    assert.equal(app.workspaceState.get('overleafSync.binding'), id);
+  } finally {
+    await app?.close();
+    await rm(f.temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
 test('packaged Git sync uses selected workspace folder as the project root', { timeout: 30000 }, async () => {
   const f = await subfolderFixture(), app = await host(f);
   let reopened;
@@ -355,7 +411,14 @@ test('packaged Git sync uses selected workspace folder as the project root', { t
     await app.close();
     reopened = await host(f, false, { workspaceState: savedState });
     assert.equal(reopened.folder()?.relative, 'manuscript', 'reopening retains the chosen sync root');
-    assert.deepEqual(reopened.errors, []);
+    await waitGitCheck(reopened);
+    assert.equal(reopened.workspaceState.get('overleafSync.binding'), id);
+    assert.deepEqual(reopened.pairings, [], 'normal reopen must reuse the saved Git pairing');
+    assert.deepEqual(reopened.warnings, [], 'normal reopen must not ask to reconnect');
+    const checked = decode(await readFile(join(f.gitDir, 'binding.json'), 'utf8'));
+    assert.ok(checked.checked > saved.checked, 'reopening must complete a fresh automatic Git check');
+    assert.equal(checked.root, f.manuscript);
+    assert.equal(checked.mode, saved.mode);
   } finally {
     if (reopened) await reopened.close();
     else await app.close();
@@ -435,6 +498,7 @@ test('missing stored sync folder never silently falls back to the workspace root
     assert.equal(app.folder()?.invalid, true);
     await app.commands.get('overleafSync.browserProject')();
     assert.equal(app.clipboard(), '');
+    assert.equal(await manualOfferAvailable(), false);
     assert.match(app.errors.at(-1), /同步文件夹不可用/);
     assert.equal(await readFile(join(f.root, 'main.tex'), 'utf8'), 'local version\n');
     assert.equal(f.remote(), 'remote version\n');
@@ -551,7 +615,7 @@ test('confirmed browser folder change disconnects the old session and reconnects
   let original, next;
   try {
     await app.commands.get('overleafSync.browserProject')();
-    original = await peer(app.clipboard());
+    original = await peer();
     await until(() => /已检查/.test(app.model()?.state || '') || app.errors.length, 'original browser check');
     assert.deepEqual(app.errors, []);
     app.answer('断开并切换');
@@ -559,12 +623,12 @@ test('confirmed browser folder change disconnects the old session and reconnects
     await app.commands.get('overleafSync.selectFolder')();
     assert.equal(app.workspaceState.get('overleafSync.syncFolder'), 'manuscript');
     assert.equal(app.folder()?.relative, 'manuscript');
-    await until(() => original.socket.readyState !== WebSocket.OPEN, 'old browser session closed');
+    await until(() => !original.alive, 'old browser session closed');
     assert.ok(!original.seen.includes('apply'));
     assert.equal(await readFile(join(f.root, 'main.tex'), 'utf8'), 'local version\n');
     assert.equal(await readFile(join(manuscript, 'main.tex'), 'utf8'), 'new folder\n');
     await app.commands.get('overleafSync.browserProject')();
-    next = await peer(app.clipboard());
+    next = await peer();
     await until(() => /已检查/.test(app.model()?.state || '') || app.errors.length, 'new browser check');
     assert.deepEqual(app.errors, []);
     assert.deepEqual(app.pairings.at(-1).locals, ['main.tex']);
@@ -576,8 +640,8 @@ test('confirmed browser folder change disconnects the old session and reconnects
     assert.equal(await readFile(join(manuscript, 'main.tex'), 'utf8'), 'remote version\n');
     assert.equal(await readFile(join(f.root, 'main.tex'), 'utf8'), 'local version\n');
   } finally {
-    original?.socket.terminate();
-    next?.socket.terminate();
+    original?.close();
+    next?.close();
     await app.close();
     await rm(f.temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
@@ -591,7 +655,7 @@ test('an old browser merge draft cannot write after changing the sync folder', {
   let connection;
   try {
     await app.commands.get('overleafSync.browserProject')();
-    connection = await peer(app.clipboard());
+    connection = await peer();
     await until(() => /已检查/.test(app.model()?.state || '') || app.errors.length, 'initial browser check');
     assert.deepEqual(app.errors, []);
     app.decide('merge');
@@ -611,7 +675,7 @@ test('an old browser merge draft cannot write after changing the sync folder', {
     assert.equal(await readFile(join(manuscript, 'main.tex'), 'utf8'), 'new folder\n');
   } finally {
     app.reviewPanel()?.panel.dispose();
-    connection?.socket.terminate();
+    connection?.close();
     await app.close();
     await rm(f.temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
@@ -627,8 +691,7 @@ test('packaged browser sync uses selected workspace folder as the project root',
     assert.equal(app.workspaceState.get('overleafSync.syncFolder'), 'manuscript');
     assert.equal(app.folder()?.relative, 'manuscript');
     await app.commands.get('overleafSync.browserProject')();
-    assert.ok(app.clipboard(), JSON.stringify(app.errors));
-    connection = await peer(app.clipboard(), { nested: true });
+    connection = await peer({ nested: true });
     await until(() => /已检查/.test(app.model()?.state || '') || app.errors.length, 'browser folder check');
     assert.deepEqual(app.errors, []);
     assertScopedPairing(app.pairings.at(-1));
@@ -638,7 +701,7 @@ test('packaged browser sync uses selected workspace folder as the project root',
     await assertSurroundingFilesUnchanged(f);
     assert.deepEqual(app.errors, []);
   } finally {
-    connection?.socket.terminate();
+    connection?.close();
     await app.close();
     await rm(f.temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
@@ -652,12 +715,20 @@ test('packaged Git to browser switch preserves the uncertain record and checks a
   const app = await host(f, true);
   let connection;
   try {
+    await app.commands.get('overleafSync.check')();
+    assert.match(app.errors.pop(), /待核对|待核验/);
+    assert.equal(await readFile(join(f.gitDir, 'binding.json'), 'utf8'), original);
+    assert.equal(f.remote(), 'remote version\n');
+    assert.equal(await readFile(join(f.root, 'main.tex'), 'utf8'), 'local version\n');
+    app.invoked.length = 0;
+
     for (const answer of ['取消', '返回原连接核验']) {
       app.answer(answer);
       await app.commands.get('overleafSync.browserProject')();
       assert.equal(await readFile(join(f.gitDir, 'binding.json'), 'utf8'), original);
       assert.equal(app.workspaceState.get('overleafSync.binding'), id);
       assert.equal(app.clipboard(), '');
+      assert.equal(await manualOfferAvailable(), false);
     }
     assert.deepEqual(app.invoked, ['overleafSync.backups'], 'return to the active Git project opens backup management');
     assert.match(app.warnings.at(-1).detail, /main\.tex/);
@@ -672,11 +743,14 @@ test('packaged Git to browser switch preserves the uncertain record and checks a
     assert.equal(savedGit.pairs[0].local, 'main.tex');
     assert.equal(savedGit.pairs[0].id, f.gitBinding.pairs[0].id, 'the existing Git pairing ID remains usable');
     assert.equal(await readFile(join(f.gitDir, 'history', 'old-backup'), 'utf8'), 'old backup');
-    assert.equal(app.clipboard(), '', 'cancelling the following pairing keeps the completed archive');
+    const declined = await peer({ expectDecline: true });
+    assert.deepEqual(declined.seen, [], 'cancelling the Chrome connection does not send project requests');
+    assert.equal(await manualOfferAvailable(), false);
+    assert.equal(app.clipboard(), '', 'cancelling the following connection keeps the completed archive');
     assert.equal(decode(await readFile(join(f.browserDir, 'files.json'), 'utf8')).mode, 'auto');
     app.allowPair(true);
     await app.commands.get('overleafSync.browserProject')();
-    connection = await peer(app.clipboard());
+    connection = await peer();
     await until(() => /已检查/.test(app.model()?.state || '') || app.errors.length, 'browser first check');
     assert.deepEqual(app.errors, []);
     const savedBrowser = decode(await readFile(join(f.browserDir, 'files.json'), 'utf8'));
@@ -688,7 +762,7 @@ test('packaged Git to browser switch preserves the uncertain record and checks a
     assert.equal(await readFile(join(f.root, 'main.tex'), 'utf8'), 'local version\n');
     assert.equal(f.remote(), 'remote version\n');
   } finally {
-    connection?.socket.terminate();
+    connection?.close();
     await app.close();
     await rm(f.temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
@@ -738,7 +812,7 @@ test('packaged active browser can switch to Git without sending the uncertain wr
   let connection;
   try {
     await app.commands.get('overleafSync.browserProject')();
-    connection = await peer(app.clipboard());
+    connection = await peer();
     await until(() => /已检查/.test(app.model()?.state || '') || app.errors.length, 'original browser first check');
     assert.deepEqual(app.errors, []);
     const pending = record(f.browserPending);
@@ -749,7 +823,7 @@ test('packaged active browser can switch to Git without sending the uncertain wr
       await app.commands.get('overleafSync.connect')();
       assert.equal(await readFile(join(f.browserBase, 'pending.json'), 'utf8'), pending);
       assert.equal(await readFile(join(f.gitDir, 'binding.json'), 'utf8'), gitBefore);
-      assert.equal(connection.socket.readyState, WebSocket.OPEN, 'declining keeps the original browser session');
+      assert.equal(connection.alive, true, 'declining keeps the original browser session');
     }
     assert.equal(app.comparisons.length, 1, 'return to an active browser opens its pending-file comparison');
     assert.equal(app.comparisons[0].local, 'local version\n');
@@ -770,7 +844,7 @@ test('packaged active browser can switch to Git without sending the uncertain wr
     assert.equal(await readFile(join(f.root, 'main.tex'), 'utf8'), 'local version\n');
     assert.equal(f.remote(), 'remote version\n');
   } finally {
-    connection?.socket.terminate();
+    connection?.close();
     await app.close();
     await rm(f.temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
@@ -787,11 +861,12 @@ test('packaged disconnected Git with a pending operation prompts before opening 
     await app.commands.get('overleafSync.browserProject')();
     assert.equal(await readFile(join(f.gitDir, 'binding.json'), 'utf8'), original);
     assert.equal(app.clipboard(), '');
+    assert.equal(await manualOfferAvailable(), false);
     app.answer('归档未决记录并切换连接方式');
     await app.commands.get('overleafSync.browserProject')();
     assert.deepEqual(app.errors, []);
     await assertArchive(f.gitDir, original);
-    connection = await peer(app.clipboard());
+    connection = await peer();
     await until(() => /已检查/.test(app.model()?.state || '') || app.errors.length, 'browser check after detached Git');
     assert.deepEqual(app.errors, []);
     assert.equal(decode(await readFile(join(f.browserDir, 'files.json'), 'utf8')).mode, 'preview');
@@ -799,7 +874,7 @@ test('packaged disconnected Git with a pending operation prompts before opening 
     assert.equal(f.remote(), 'remote version\n');
     assert.equal(await readFile(join(f.root, 'main.tex'), 'utf8'), 'local version\n');
   } finally {
-    connection?.socket.terminate();
+    connection?.close();
     await app.close();
     await rm(f.temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
@@ -812,7 +887,7 @@ test('packaged switch works in both directions without a pending operation', { t
   try {
     await app.commands.get('overleafSync.browserProject')();
     assert.match(app.warnings.at(-1).message, /已连接 Overleaf Git/);
-    connection = await peer(app.clipboard());
+    connection = await peer();
     await until(() => /已检查/.test(app.model()?.state || '') || app.errors.length, 'browser check after clean switch');
     assert.deepEqual(app.errors, []);
     assert.equal(decode(await readFile(join(f.browserDir, 'files.json'), 'utf8')).mode, 'preview');
@@ -827,7 +902,7 @@ test('packaged switch works in both directions without a pending operation', { t
     assert.equal(f.remote(), 'remote version\n');
     assert.equal(await readFile(join(f.root, 'main.tex'), 'utf8'), 'local version\n');
   } finally {
-    connection?.socket.terminate();
+    connection?.close();
     await app.close();
     await rm(f.temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
@@ -841,7 +916,7 @@ test('packaged browser with an unreadable project can switch using its local pen
   let connection;
   try {
     await app.commands.get('overleafSync.browserProject')();
-    connection = await peer(app.clipboard(), { failCatalog: true });
+    connection = await peer({ failCatalog: true });
     await until(() => app.model()?.state === '需重新检查', 'failed project identification');
     assert.equal(app.model().connected, true);
     app.errors.length = 0;
@@ -850,7 +925,7 @@ test('packaged browser with an unreadable project can switch using its local pen
     assert.match(app.warnings.at(-1).detail, /网页项目身份尚未识别/);
     assert.match(app.warnings.at(-1).detail, /来自本目录的待核验记录/);
     assert.equal(await readFile(join(f.browserBase, 'pending.json'), 'utf8'), pending);
-    assert.equal(connection.socket.readyState, WebSocket.OPEN);
+    assert.equal(connection.alive, true);
     app.answer('归档未决记录并切换连接方式');
     await app.commands.get('overleafSync.connect')();
     await waitGitCheck(app);
@@ -862,7 +937,7 @@ test('packaged browser with an unreadable project can switch using its local pen
     assert.equal(f.remote(), 'remote version\n');
     assert.equal(await readFile(join(f.root, 'main.tex'), 'utf8'), 'local version\n');
   } finally {
-    connection?.socket.terminate();
+    connection?.close();
     await app.close();
     await rm(f.temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
@@ -883,6 +958,7 @@ test('packaged switch does not archive a different project pending in the same d
     assert.equal(await readFile(join(f.gitDir, 'binding.json'), 'utf8'), gitPending);
     assert.equal(await readFile(join(f.browserBase, 'pending.json'), 'utf8'), otherPending);
     assert.equal(app.clipboard(), '');
+    assert.equal(await manualOfferAvailable(), false);
     assert.equal(f.remote(), 'remote version\n');
     assert.equal(await readFile(join(f.root, 'main.tex'), 'utf8'), 'local version\n');
   } finally {
@@ -1016,8 +1092,7 @@ test('packaged single-file session does not read the project when transfer switc
   let connection;
   try {
     await app.commands.get('overleafSync.browserConnect')();
-    assert.ok(app.clipboard(), JSON.stringify(app.errors));
-    connection = await peer(app.clipboard(), { scope: 'single' });
+    connection = await peer({ scope: 'single' });
     await until(() => app.model()?.connected && !!app.model()?.file, 'single file connected');
     await until(() => app.comparisons.length > 0 || app.errors.length > 0, 'single file checked');
     await until(() => app.model()?.connected && !app.model()?.busy, 'single file check finished');
@@ -1026,12 +1101,12 @@ test('packaged single-file session does not read the project when transfer switc
     app.answer('取消');
     await app.commands.get('overleafSync.transfer')();
     assert.match(app.warnings.at(-1).message, /需要连接整个项目/);
-    assert.equal(connection.socket.readyState, WebSocket.OPEN);
+    assert.equal(connection.alive, true);
     assert.deepEqual(connection.seen, before);
     assert.ok(!connection.seen.some((kind) => kind === 'catalog' || kind === 'asset-list'));
     assert.equal(app.transfer(), undefined);
   } finally {
-    connection?.socket.terminate();
+    connection?.close();
     await app.close();
     await rm(f.temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
@@ -1051,8 +1126,7 @@ test('packaged browser project transfers files in both directions without text p
   let connection, pendingPanel;
   try {
     await app.commands.get('overleafSync.browserProject')();
-    assert.ok(app.clipboard(), JSON.stringify(app.errors));
-    connection = await peer(app.clipboard(), { assets: true });
+    connection = await peer({ assets: true });
     await until(() => app.model()?.project?.configured && !app.model()?.busy, 'zero-pair browser project connected');
     assert.deepEqual(app.model().project.rows, []);
     assert.deepEqual(decode(await readFile(join(f.browserDir, 'files.json'), 'utf8')).pairs, []);
@@ -1140,7 +1214,7 @@ test('packaged browser project transfers files in both directions without text p
     await pendingPanel;
   } finally {
     app.transfer()?.panel.dispose();
-    connection?.socket.terminate();
+    connection?.close();
     await app.close();
     await rm(f.temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }

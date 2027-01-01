@@ -85,7 +85,8 @@ export class BrowserProject {
     try { this.bindings.assertExpectedSite(this.link.site ?? SITE); }
     catch (error) { this.link.dispose(); throw error; }
     const tree = await this.request({ kind: 'catalog' });
-    if (tree.kind !== 'tree' || (this.store && tree.projectId !== this.store.projectId)) throw stale();
+    if (tree.kind !== 'tree' || (this.link.projectId && tree.projectId !== this.link.projectId) ||
+        (this.store && tree.projectId !== this.store.projectId)) throw stale();
     try { await this.bindings.assertExpected(this.link.site ?? SITE, tree.projectId); }
     catch (error) { this.link.dispose(); throw error; }
     this.store ??= new ConfigStore(this.home, this.root, tree.projectId, this.link.site ?? SITE);
@@ -101,7 +102,7 @@ export class BrowserProject {
     };
     return this.inventory;
   }
-  private async inspect(p: Mapping) {
+  private async inspect(p: Mapping, intent: 'verify' | 'inspect' = 'verify') {
     if (!enabledFile(p.local, this.config?.types) || !enabledFile(p.path, this.config?.types))
       throw Error('文件类型未启用，请在文件配对中调整。');
     if (!this.inventory || !present(this.inventory, p)) throw stale();
@@ -110,18 +111,36 @@ export class BrowserProject {
     const data = await this.sync(p.local).scan(
       { projectId: this.store!.projectId, path: p.path, documentId: p.documentId, text: out.text },
       out.issue,
+      intent,
     );
     return { ...data, remote: out.text, source: out.active ? '网页' : '服务器' };
   }
-  async check(edit = false) {
+  async check(intent: 'check' | 'edit' | 'automatic' | 'inspect' = 'check') {
+    if (intent === 'inspect') {
+      this.rows = [];
+      this.checked = undefined;
+    }
     this.show('正在读取项目清单…');
     let inv = await this.load();
     const store = this.store!;
-    const conflicts = await this.interactive(() => this.bindings.prepare(store.site, store.projectId));
+    if (intent === 'inspect') {
+      if (!this.config?.pairs.length) {
+        this.show('尚未配对', '请先在 Overleaf 侧栏配对要检查的文件。');
+        return;
+      }
+      await this.bindings.verify(store.site, store.projectId);
+      return this.scanPairs(inv, this.config, 'inspect');
+    }
+    const conflicts = intent === 'automatic'
+      ? await this.bindings.prepare(store.site, store.projectId, intent)
+      : await this.interactive(() => this.bindings.prepare(store.site, store.projectId));
     if (!conflicts) { this.show('尚未配对', '已取消绑定调整，原有配对保留。'); return; }
     const resetId = this.bindings.preparedResetId;
     const freshPreview = this.forcePreview || (!!resetId && this.config?.resetId !== resetId);
-    if (edit || !this.config || conflicts.length) {
+    // Opening a saved project only inspects its existing mapping. If its
+    // generation changes during connection, stop before any recovery UI.
+    if (intent === 'automatic' && (!this.config || freshPreview || !this.link.connected)) throw stale();
+    if (intent === 'edit' || !this.config || conflicts.length) {
       this.show('等待确认文件配对');
       const before = this.config;
       const next = await this.interactive(() => manage(this.uri, this.store!.projectId, inv, before,
@@ -154,14 +173,17 @@ export class BrowserProject {
       this.forcePreview = false;
     }
     if (!this.bindings.authorized) await this.bindings.activate(store.site, store.projectId);
-    this.rows = this.config.pairs.map((p) => ({ ...p, status: '待检查' }));
+    await this.scanPairs(inv, this.config);
+  }
+  private async scanPairs(inv: Inventory, config: Config, intent: 'verify' | 'inspect' = 'verify') {
+    this.rows = config.pairs.map((p) => ({ ...p, status: '待检查' }));
     let done = 0;
     for (const row of this.rows) {
       if (!this.link.connected) throw Error('已断开');
       if (done % Math.max(10, Math.ceil(this.rows.length / 100)) === 0)
         this.show('正在检查 ' + (done + 1) + ' / ' + this.rows.length, row.local);
       done++;
-      if (!enabledFile(row.local, this.config.types) || !enabledFile(row.path, this.config.types)) {
+      if (!enabledFile(row.local, config.types) || !enabledFile(row.path, config.types)) {
         row.status = '已暂停 · 文件类型未启用';
         continue;
       }
@@ -170,7 +192,7 @@ export class BrowserProject {
         continue;
       }
       try {
-        const { plan, text, remote } = await this.inspect(row);
+        const { plan, text, remote } = await this.inspect(row, intent);
         row.plan = plan;
         row.status = plan.status;
         row.differenceLines = plan.blocked ? undefined : differenceLines(text, remote);
@@ -179,6 +201,7 @@ export class BrowserProject {
         row.status = '暂停 · ' + (e as Error).message;
       }
     }
+    if (intent === 'inspect') await this.bindings.verify(config.site, config.projectId);
     this.checked = Date.now();
     const equal = this.rows.filter((r) => r.status === '已一致').length;
     const changes = this.rows.filter((r) => r.plan?.direction).length;

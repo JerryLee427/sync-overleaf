@@ -1,5 +1,6 @@
 import { test, expect, vi, afterEach } from 'vitest';
-import { allowedSite, CLOUD, project, SITE, transcript, validPage, type Page } from '../../../src/browser/protocol';
+import { allowedSite, CLOUD, EXTENSION_ID, MAX_FRAME, project, SITE, validPage, type Page } from '../../../src/browser/protocol';
+import { commitment, credential, exchangeKey, secureChannel } from '../../../src/browser/channel';
 import { download } from '../../../src/browser/download';
 const projectId = 'b'.repeat(24),
   documentId = 'd'.repeat(24);
@@ -58,13 +59,42 @@ test('only the configured third-party origin and exact official origin are trust
   ]) expect(() => project(bad)).toThrow();
 });
 
-test('the selected site is authenticated in both handshake directions', () => {
-  expect(transcript('chrome', 'a', 'b')).toBe(transcript('chrome', 'a', 'b', SITE));
-  for (const role of ['chrome', 'code'] as const) {
-    expect(transcript(role, 'a', 'b', SITE)).toContain('|' + SITE + '|');
-    expect(transcript(role, 'a', 'b', CLOUD)).toContain('|' + CLOUD + '|');
-    expect(transcript(role, 'a', 'b', CLOUD)).not.toBe(transcript(role, 'a', 'b', SITE));
-  }
+test('both endpoints compare the same authorization and authenticate frames in sequence', async () => {
+  const [server, browser] = await Promise.all([exchangeKey(), exchangeKey()]);
+  const challenge = await commitment(server.publicKey, server.nonce);
+  const context = [EXTENSION_ID, challenge, server.publicKey, server.nonce, browser.publicKey, browser.nonce];
+  const [code, chrome] = await Promise.all([
+    secureChannel('code', server.privateKey, browser.publicKey, context),
+    secureChannel('chrome', browser.privateKey, server.publicKey, context),
+  ]);
+  const choice = { site: SITE, projectId, scope: 'project' as const };
+  const matching = await code.comparison(choice);
+  expect(matching).toBe(await chrome.comparison(choice));
+  expect(matching).not.toBe(await chrome.comparison({ ...choice, site: CLOUD }));
+  expect(matching).not.toBe(await chrome.comparison({ ...choice, scope: 'single' }));
+  expect(matching).not.toBe(await chrome.comparison({ ...choice, projectId: 'c'.repeat(24) }));
+  const frames: string[] = [];
+  const output = (frame: string) => frames.push(frame);
+  const fullFrame = { text: 'a'.repeat(MAX_FRAME - 11) };
+  await Promise.all([code.send({ ok: true }, output, MAX_FRAME), code.send(fullFrame, output, MAX_FRAME)]);
+  const first = frames[0]!;
+  const changed = (first[0] === 'A' ? 'B' : 'A') + first.slice(1);
+  await expect(chrome.receive(changed, MAX_FRAME)).rejects.toThrow();
+  expect(await chrome.receive(first, MAX_FRAME)).toEqual({ ok: true });
+  await expect(chrome.receive(first, MAX_FRAME)).rejects.toThrow();
+  expect(await chrome.receive(frames[1]!, MAX_FRAME)).toEqual(fullFrame);
+  await expect(code.send({ text: fullFrame.text + '!' }, output, MAX_FRAME)).rejects.toThrow(/消息超过限制/);
+});
+
+test('a channel created with a different saved credential fails authenticated reads', async () => {
+  const [server, browser] = await Promise.all([exchangeKey(), exchangeKey()]);
+  const [code, chrome] = await Promise.all([
+    secureChannel('code', server.privateKey, browser.publicKey, [], credential()),
+    secureChannel('chrome', browser.privateKey, server.publicKey, [], credential()),
+  ]);
+  let wire = '';
+  await code.send({ kind: 'ping' }, (frame) => { wire = frame; }, MAX_FRAME);
+  await expect(chrome.receive(wire, MAX_FRAME)).rejects.toThrow();
 });
 
 test('isolated download refuses a different origin or project before fetching', async () => {

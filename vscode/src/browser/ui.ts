@@ -1,17 +1,33 @@
 import { BrowserProject } from './project';
 import { realpathSync } from 'node:fs';
 import * as v from 'vscode';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { localFiles, readLocal, sha } from '../local';
 import { SITE, CLOUD } from '../../../src/browser/protocol';
 import { siteLabel, projectLabel, BROWSER_SUPPORT, THIRD_PARTY_WARNING } from '../../../src/browser/site-label';
-import { listen, type Link } from './transport';
+import { hasBrowserTrust, listen, type Link } from './transport';
+import type { Choice, Target, TrustStore } from '../../../src/browser/client';
 import { BrowserSync, pendingDetails, type Backup, type Direction, type Preview } from './sync';
 import { compare } from '../compare';
 import { BindingGuard } from './transfer';
 import type { BindingInfo } from '../bindings';
 import { mkdir } from 'node:fs/promises';
 import { reviewPanel } from '../review';
+import { automaticBindings } from './automatic';
+
+type Automatic = { key: string; targets: BindingInfo[]; paused: boolean; allowed: () => boolean };
+type ConnectOptions = {
+  expected?: BindingInfo;
+  only?: Target;
+  forcePreview?: boolean;
+  forceProject?: boolean;
+};
+type Connection = ConnectOptions & {
+  root: string;
+  local: string;
+  project: boolean;
+  automatic?: Automatic;
+};
 
 export interface BrowserModel {
   project?: BrowserProject['model'];
@@ -26,6 +42,8 @@ export interface BrowserModel {
   canPull: boolean;
   canPush: boolean;
   canArchive: boolean;
+  passive?: 'waiting' | 'paused';
+  previousChecked?: number;
 }
 const normalize = (s: string) => s.normalize('NFC').toLowerCase();
 export class BrowserUI {
@@ -37,14 +55,23 @@ export class BrowserUI {
   private operation = 0;
   private display?: { state: string; detail: string };
   private remote = '';
-  private code?: string;
+  private waiting?: { link: Link; key: string };
+  private waitingEpoch = 0;
+  private passiveVisible = false;
+  private paused = new Set<string>();
+  private sessionRoot?: string;
+  private lastChecked = new Map<string, number>();
+  private ended = false;
   private bindings?: BindingGuard;
   private pendingScope = false;
   constructor(
     private home: string,
     private uri: v.Uri,
-    private render: (model?: BrowserModel) => void,
+    private render: (model?: BrowserModel, detail?: string) => void,
+    private trust: TrustStore,
+    private workspace: () => string,
     private canStart: () => Promise<void> = async () => {},
+    private connectionEnded: () => void = () => {},
   ) {}
   get active() {
     return !!this.link || this.busy;
@@ -83,31 +110,111 @@ export class BrowserUI {
   }
   private show(state: string, detail = '') {
     if (!this.link) return;
+    this.passiveVisible = false;
     this.display = { state, detail };
     const p = this.preview,
       project = this.project?.model;
+    const previousChecked = this.sessionRoot && this.link.site && this.link.projectId
+      ? this.lastChecked.get(this.sessionKey(this.sessionRoot, { site: this.link.site, projectId: this.link.projectId }))
+      : undefined;
     this.render({
       busy: this.busy,
       file: p?.page.path,
       state,
       detail,
       project,
-      local: this.pendingScope ? '等待选择连接范围' : project ? '项目 · ' + project.projectId : this.sync!.local,
+      local: this.pendingScope ? '等待选择连接范围' : project ? '项目 · ' + project.projectId : this.sync?.local ?? '',
       remote: this.remote,
       connected: this.link.connected,
       source: this.link.site === CLOUD ? 'Overleaf 官网' : this.link.connected ? '第三方平台' : '浏览器',
       canPull: !!p && !p.blocked && !p.equal,
       canPush: !!p && !p.blocked && !p.page.blocked && !p.equal,
       canArchive: !!p?.canArchive,
+      previousChecked,
     });
   }
-  private async clearCode() {
-    const code = this.code;
-    this.code = undefined;
-    if (code && (await v.env.clipboard.readText()) === code) await v.env.clipboard.writeText('');
+  stopWaiting() {
+    this.waitingEpoch++;
+    const waiting = this.waiting;
+    this.waiting = undefined;
+    waiting?.link.dispose();
+    if (this.passiveVisible) {
+      this.passiveVisible = false;
+      this.render();
+    }
   }
-  dispose() {
+
+  closeSession() {
+    this.stopWaiting();
     this.link?.dispose();
+  }
+
+  dispose() {
+    this.ended = true;
+    this.closeSession();
+  }
+
+  disconnect(root: string) {
+    this.paused.add(root);
+    this.stopWaiting();
+    if (this.link) this.link.disconnect();
+    else this.passive(root, true);
+  }
+
+  async resume(root: string) {
+    if (!this.paused.delete(root)) return false;
+    this.stopWaiting();
+    return await hasBrowserTrust(this.trust, this.trustKey(root)) &&
+      (await automaticBindings(this.home, root)).length > 0;
+  }
+
+  private trustKey(root: string) {
+    return sha(JSON.stringify([this.workspace(), root]));
+  }
+
+  private sessionKey(root: string, target: Target) {
+    return JSON.stringify([root, target.site, target.projectId]);
+  }
+
+  private passive(root: string, paused: boolean, targets: Target[] = []) {
+    this.passiveVisible = true;
+    const checked = targets.length === 1 ? this.lastChecked.get(this.sessionKey(root, targets[0]!)) : undefined;
+    this.render({
+      passive: paused ? 'paused' : 'waiting',
+      busy: false,
+      state: paused ? '本次已断开' : '等待打开对应项目',
+      detail: paused
+        ? '本次已断开，下次打开项目时自动连接。也可现在重新连接。'
+        : '在 Chrome 打开已绑定的项目。两端就绪后会自动连接并检查。' +
+          (checked ? ' 上次检查 ' + new Date(checked).toLocaleTimeString() + '。' : ''),
+      local: basename(root),
+      connected: false,
+      source: '浏览器',
+      remote: '',
+      canPull: false, canPush: false, canArchive: false,
+    });
+  }
+
+  async refreshAutomatic(root: string, allowed: () => boolean) {
+    if (this.ended || this.active || !allowed()) return false;
+    const epoch = this.waitingEpoch;
+    const valid = () => !this.ended && !this.active && allowed() && this.waitingEpoch === epoch;
+    const trusted = await hasBrowserTrust(this.trust, this.trustKey(root));
+    if (!valid()) return false;
+    const targets = trusted ? await automaticBindings(this.home, root) : [];
+    if (!valid()) return false;
+    const paused = this.paused.has(root);
+    if (!targets.length) {
+      if (this.waiting || (!paused && this.passiveVisible)) this.stopWaiting();
+      if (paused && !this.passiveVisible) this.passive(root, true);
+      return trusted;
+    }
+    const key = JSON.stringify([root, paused, targets.map((b) => [b.site, b.projectId, b.revision])]);
+    if (this.waiting?.key === key) return true;
+    this.stopWaiting();
+    await this.openConnection({ root, project: true, local: 'main.tex',
+      automatic: { key, targets, paused, allowed } });
+    return true;
   }
   private async run(work: () => Promise<void>) {
     if (this.busy) throw Error('请等待当前操作结束。');
@@ -130,151 +237,224 @@ export class BrowserUI {
       }
     }
   }
-  async connect(root: string, project = false, expected?: BindingInfo, only?: Pick<BindingInfo, 'site' | 'projectId'>,
-    forcePreview = false, forceProject = false) {
+  async reconnect(root: string) {
+    const link = this.link;
+    if (!link?.connected || !link.site || !link.projectId || !link.scope || this.sessionRoot !== root)
+      throw Error('无法核对原连接，请先断开，再从原项目重新连接。');
+    const project = link.scope === 'project';
+    const only = { site: link.site, projectId: link.projectId };
+    this.closeSession();
+    await this.connect(root, project, { only, forceProject: project });
+  }
+
+  async connect(root: string, project = false, options: ConnectOptions = {}) {
     if (this.active) throw Error('请先断开当前浏览器连接。');
+    this.stopWaiting();
     await this.run(async () => {
-      const files = await localFiles(root, false, project);
-      if (!project && !files.length) throw Error('文件夹里没有可配对的文本文件。');
-      const local = project
-        ? 'main.tex'
-        : await v.window.showQuickPick(files, { title: '浏览器连接 · 选择已保存的本地文本文件' });
-      if (!local) return;
-      if (!project) await readLocal(root, local);
-      const copy = '复制配对码';
-      if (
-        (await v.window.showInformationMessage(
-            '浏览器连接 · ' + (expected || forceProject ? '整个项目' : project ? '配对项目或当前文件' : local),
-          {
-            modal: true,
-            detail:
-              (only ? '目标站点 ' + siteLabel(only.site) + '，项目 ID ' + only.projectId + '。请打开此项目并核对配对页。' :
-              expected ? '目标站点 ' + siteLabel(expected.site) + '，项目 ID ' + expected.projectId + '，原目录 ' + expected.root + '。请打开此项目并核对配对页。' :
-                BROWSER_SUPPORT + '请核对 Chrome 配对页显示的站点和项目。') +
-              (only?.site !== CLOUD && expected?.site !== CLOUD ? THIRD_PARTY_WARNING : '') +
-              '将在剪贴板放入两分钟有效的一次性配对码。请在 Chrome 打开目标项目源文件，点击同步扩展，粘贴并连接。' +
-              (expected || forceProject ? '此配对码仅允许连接整个项目。' : project ? '可在配对页选择整个项目或仅当前文件。首次项目连接推荐配对，确认后仅检查。' : '此连接仅限当前文件，配对后会显示差异。'),
-          },
-          copy,
-        )) !== copy
-      )
-        return;
-      const link = await listen(
-        () => {
-          if (this.link !== link) return;
-          void this.clearCode().catch(() => {});
-          void (async () => {
-            try {
-              if (project && link.scope === 'single') {
-                this.busy = true;
-                this.project = undefined;
-                this.show('等待选择本地文件', '请为网页当前文件选择一个已保存的本地文本文件。');
-                const candidates = await localFiles(root, false, false);
-                if (!candidates.length) throw Error('文件夹里没有可配对的文本文件。');
-                const selected = await v.window.showQuickPick(candidates, {
-                  title: '浏览器单文件 · 选择要配对的本地文本文件',
-                  placeHolder: '取消将结束连接，不会改动已保存的项目配对',
-                });
-                if (!selected || this.link !== link || !link.connected) { link.dispose(); return; }
-                await readLocal(root, selected);
-                if (this.link !== link || !link.connected) return;
-                setup(selected, false);
-                this.busy = false;
-              }
-            } catch (e) {
-              if (this.link === link) link.dispose();
-              void v.window.showErrorMessage((e as Error).message);
-              return;
-            }
-            this.pendingScope = false;
-            void this.check().catch((e) => v.window.showErrorMessage((e as Error).message));
-          })();
-        },
-        (old) => {
-          if (this.link !== link) return;
-          if (old) void v.window.showErrorMessage('请使用为同一站点构建的 0.8.2 版 Chrome 扩展和 VS Code 插件。');
-          void this.clearCode().catch(() => {});
-          this.operation++;
-          this.busy = false;
-          this.link = undefined;
-          this.project = undefined;
-          this.display = undefined;
-          this.preview = undefined;
-          this.bindings = undefined;
-          this.pendingScope = false;
-          this.remote = '';
-          this.render();
-        },
-        !project ? ['single'] : expected || forceProject ? ['project'] : ['project', 'single'],
-      );
-      this.link = link;
-      this.pendingScope = project && !expected;
-      const setup = (local: string, project: boolean) => {
-        const bindings = new BindingGuard(this.home, root, () => this.link === link && link.connected,
-          project, expected, only, forcePreview);
-        this.bindings = bindings;
-        const make = (local: string) =>
-          new BrowserSync(this.home, root, local, link, () => {
-            const path = normalize(join(root, local));
-            const open = v.workspace.textDocuments.filter((d) => {
-              if (d.uri.scheme !== 'file') return false;
-              if (normalize(d.uri.fsPath) === path) return true;
-              try {
-                return normalize(realpathSync.native(d.uri.fsPath)) === path;
-              } catch {
-                return false;
-              }
-            });
-            const doc = open.find((d) => d.isDirty) ?? open[0];
-            return (
-              doc && { version: doc.version, dirty: doc.isDirty, text: doc.getText().replace(/\r\n/g, '\n') }
-            );
-          }, bindings);
-        // Project history is scoped to the workspace. Actual reads always use a saved mapping.
-        this.sync = make(local);
-        this.project = undefined;
-        if (project)
-          this.project = new BrowserProject(
-            this.home,
-            root,
-            link,
-            make,
-            this.uri,
-            bindings,
-            (state, detail) => {
-              if (this.link === link) this.show(state, detail);
-            },
-            async <T>(work: () => Promise<T>) => {
-              const operation = this.operation;
-              this.busy = false;
-              if (this.display) this.show(this.display.state, this.display.detail);
-              try {
-                const result = await work();
-                if (this.operation !== operation || this.link !== link || !link.connected || this.busy)
-                  throw Error('连接或项目状态已变化，请重新检查。');
-                return result;
-              } finally {
-                if (this.operation === operation && this.link === link) {
-                  this.busy = true;
-                  if (this.display) this.show(this.display.state, this.display.detail);
-                }
-              }
-            },
-            forcePreview,
-            (work) => this.run(work),
-          );
-      };
-      setup(local, project);
-      this.show('等待 Chrome 配对', '在原项目页点击扩展，粘贴配对码。两分钟后失效。');
-      this.code = link.code;
-      try {
-        await v.env.clipboard.writeText(link.code);
-      } catch {
-        link.dispose();
-        throw Error('无法复制配对码，请检查剪贴板权限。');
+      let local = 'main.tex';
+      if (!project) {
+        const files = await localFiles(root, false, false);
+        if (!files.length) throw Error('文件夹里没有可配对的文本文件。');
+        const selected = await v.window.showQuickPick(files, { title: '浏览器连接 · 选择已保存的本地文本文件' });
+        if (!selected) return;
+        await readLocal(root, selected);
+        local = selected;
       }
-      void v.window.showInformationMessage('配对码已复制，请在 Overleaf 官网或第三方平台项目页点击 Chrome 扩展并粘贴。');
+      await this.openConnection({ ...options, root, local, project });
     });
+  }
+
+  private async openConnection(spec: Connection) {
+    const { root, local, project, expected, only, forcePreview, forceProject, automatic } = spec;
+    const epoch = this.waitingEpoch;
+    const current = () => !this.ended && (automatic
+      ? this.waitingEpoch === epoch && automatic.allowed() && this.waiting?.link === link
+      : this.link === link);
+    const target = only ?? expected;
+    const targets = automatic?.targets ?? (target ? [target] : []);
+    const scopes = !project ? ['single'] as const :
+      automatic || expected || forceProject ? ['project'] as const : ['project', 'single'] as const;
+    const waitingMessage = BROWSER_SUPPORT + '请在原项目页点击 Chrome 扩展，选择连接范围并确认。';
+    const confirm = async (choice: Choice, sas: string) => {
+      if (!current()) return false;
+      await this.canStart();
+      if (!current()) return false;
+      if (automatic) {
+        if (this.paused.has(root) !== (choice.resume === true)) return false;
+        const match = automatic.targets.find((item) => item.site === choice.site && item.projectId === choice.projectId);
+        if (!match || choice.scope !== 'project') return false;
+        const saved = await automaticBindings(this.home, root);
+        return current() && saved.some((item) => item.site === match.site &&
+          item.projectId === match.projectId && item.revision === match.revision);
+      }
+
+      const action = '确认连接';
+      const answer = await v.window.showInformationMessage('确认浏览器连接', {
+        modal: true,
+        detail: [
+          '本地目录 ' + root,
+          projectLabel(choice.site, choice.projectId),
+          '连接范围 ' + (choice.scope === 'project' ? '整个项目' : project ? '仅当前文件' : local),
+          ...(sas ? ['请确认两端显示相同的验证标识 ' + sas] : []),
+          ...(choice.site === CLOUD ? ['Overleaf 官网仍为实验功能，请先用测试项目确认。'] : [THIRD_PARTY_WARNING]),
+        ].join('\n'),
+      }, action);
+      if (answer !== action || !current()) return false;
+      await this.canStart();
+      return current();
+    };
+
+    const link = await listen(
+      () => {
+        if (!current()) { link.dispose(); return; }
+        this.waiting = undefined;
+        this.link = link;
+        this.sessionRoot = root;
+        if (link.scope === 'project') this.paused.delete(root);
+        else this.paused.add(root);
+        void checked();
+      },
+      (old, manuallyDisconnected) => {
+        if (this.waiting?.link === link) {
+          this.waiting = undefined;
+          if (!this.ended && automatic?.allowed()) this.passive(root, this.paused.has(root), targets);
+          if (!this.ended) this.connectionEnded();
+          return;
+        }
+        if (this.link !== link) return;
+        if (manuallyDisconnected) this.paused.add(root);
+        const checkedAt = this.project?.model.checked;
+        if (checkedAt && link.site && link.projectId)
+          this.lastChecked.set(this.sessionKey(root, { site: link.site, projectId: link.projectId }), checkedAt);
+        this.operation++;
+        this.busy = false;
+        this.link = undefined;
+        this.sessionRoot = undefined;
+        this.project = undefined;
+        this.sync = undefined;
+        this.display = undefined;
+        this.preview = undefined;
+        this.bindings = undefined;
+        this.pendingScope = false;
+        this.remote = '';
+        if (this.ended) return;
+        if (this.paused.has(root)) this.passive(root, true, targets);
+        else if (automatic?.allowed()) this.passive(root, false, targets);
+        else this.render(undefined, old
+          ? '请将两个扩展更新为同一站点构建的 0.9.1 版。'
+          : '连接已结束，文件配对和备份已保留。');
+        this.connectionEnded();
+      },
+      scopes,
+      {
+        label: basename(root), manual: !automatic,
+        targets: targets.map(({ site, projectId }) => ({ site, projectId })),
+        paused: automatic?.paused ?? false,
+        store: this.trust, trustKey: this.trustKey(root), confirm,
+        onComparison: (comparison) => {
+          if (!automatic && current() && !link.connected) this.show('等待 Chrome 连接',
+            comparison ? '请核对 Chrome 显示的验证标识 ' + comparison + '，然后在 Chrome 确认。' : waitingMessage);
+        },
+      },
+    );
+    if (this.ended || this.waitingEpoch !== epoch ||
+        (automatic && (!automatic.allowed() || this.active))) {
+      link.dispose();
+      return;
+    }
+    if (automatic) {
+      this.waiting = { link, key: automatic.key };
+      this.passive(root, automatic.paused, targets);
+    } else {
+      this.link = link;
+      this.sessionRoot = root;
+      this.pendingScope = project;
+      this.show('等待 Chrome 连接', waitingMessage);
+    }
+
+    const setup = (local: string, project: boolean) => {
+      const bindings = new BindingGuard(this.home, root, () => this.link === link && link.connected,
+        project, expected, only ?? (link.site && link.projectId ? { site: link.site, projectId: link.projectId } : undefined), forcePreview);
+      this.bindings = bindings;
+      const make = (local: string) =>
+        new BrowserSync(this.home, root, local, link, () => {
+          const path = normalize(join(root, local));
+          const open = v.workspace.textDocuments.filter((d) => {
+            if (d.uri.scheme !== 'file') return false;
+            if (normalize(d.uri.fsPath) === path) return true;
+            try {
+              return normalize(realpathSync.native(d.uri.fsPath)) === path;
+            } catch {
+              return false;
+            }
+          });
+          const doc = open.find((d) => d.isDirty) ?? open[0];
+          return (
+            doc && { version: doc.version, dirty: doc.isDirty, text: doc.getText().replace(/\r\n/g, '\n') }
+          );
+        }, bindings);
+      // Project history is scoped to the workspace. Actual reads always use a saved mapping.
+      this.sync = make(local);
+      this.project = undefined;
+      if (project)
+        this.project = new BrowserProject(
+          this.home,
+          root,
+          link,
+          make,
+          this.uri,
+          bindings,
+          (state, detail) => {
+            if (this.link === link) this.show(state, detail);
+          },
+          async <T>(work: () => Promise<T>) => {
+            const operation = this.operation;
+            this.busy = false;
+            if (this.display) this.show(this.display.state, this.display.detail);
+            try {
+              const result = await work();
+              if (this.operation !== operation || this.link !== link || !link.connected || this.busy)
+                throw Error('连接或项目状态已变化，请重新检查。');
+              return result;
+            } finally {
+              if (this.operation === operation && this.link === link) {
+                this.busy = true;
+                if (this.display) this.show(this.display.state, this.display.detail);
+              }
+            }
+          },
+          forcePreview,
+          (work) => this.run(work),
+        );
+    };
+    const checked = async () => {
+      const actualProject = link.scope === 'project';
+      try {
+        if (project && !actualProject) {
+          this.busy = true;
+          this.show('等待选择本地文件', '请为网页当前文件选择一个已保存的本地文本文件。');
+          const candidates = await localFiles(root, false, false);
+          if (!candidates.length) throw Error('文件夹里没有可配对的文本文件。');
+          const selected = await v.window.showQuickPick(candidates, {
+            title: '浏览器单文件 · 选择要配对的本地文本文件',
+            placeHolder: '取消将结束连接，已保存的项目配对会保留',
+          });
+          if (!selected || this.link !== link || !link.connected) { link.dispose(); return; }
+          await readLocal(root, selected);
+          if (this.link !== link || !link.connected) return;
+          setup(selected, false);
+          this.busy = false;
+        } else setup(local, actualProject);
+        this.pendingScope = false;
+        await this.check(automatic ? 'automatic' : 'check');
+      } catch (error) {
+        if (this.link !== link) return;
+        this.pendingScope = false;
+        this.busy = false;
+        this.show('需重新检查', (error as Error).message);
+        if (!automatic) void v.window.showErrorMessage((error as Error).message);
+      }
+    };
   }
   private present(p: Preview) {
     const server = {
@@ -294,16 +474,18 @@ export class BrowserUI {
         .join(' · '),
     );
   }
-  private async inspect() {
+  private async inspect(intent: 'check' | 'inspect' = 'check') {
     const sync = this.sync!, link = this.link;
     this.preview = undefined;
     this.show('正在核对…');
-    let p = await sync.check();
-    if (this.link !== link || !link?.connected) return;
+    const readOnly = intent === 'inspect';
     const bindings = this.bindings!;
+    if (readOnly && !bindings.authorized) throw Error('请先完成当前文件的浏览器连接。');
+    let p = await sync.check(readOnly ? 'inspect' : 'verify');
+    if (this.link !== link || !link?.connected) return;
     const site = link.site ?? SITE;
     if (!bindings.authorized) {
-      const conflicts = await bindings.prepare(site, p.page.projectId, false);
+      const conflicts = await bindings.prepare(site, p.page.projectId, 'single');
       if (!conflicts) { link.dispose(); return; }
       if (conflicts.length) throw Error('单文件连接不能解除其他绑定，请先在「管理绑定」中核对。');
       await bindings.activate(site, p.page.projectId);
@@ -316,13 +498,21 @@ export class BrowserUI {
     const file = p.page.path || '文件名待核实';
     this.remote =
       projectLabel(link.site ?? SITE, p.page.projectId) + '\n' + file + ' · ' + (p.page.documentId || 'ID 待核实');
-    this.preview = p;
-    this.present(p);
-    const acknowledged = await compare(this.uri, {
+    const comparison = {
       localPath: sync.local, remotePath: file, local: p.local.text,
       remote: p.page.text,
       source: (link.site === CLOUD ? 'Overleaf 官网' : '第三方平台') + ' · 网页编辑器',
       status: pendingDetails(p),
+    };
+    if (readOnly) {
+      this.present(p);
+      await compare(this.uri, comparison);
+      return;
+    }
+    this.preview = p;
+    this.present(p);
+    const acknowledged = await compare(this.uri, {
+      ...comparison,
       decide: !p.blocked && !p.equal,
       acknowledge: p.canArchive,
     }, !p.blocked && !p.equal ? {
@@ -400,15 +590,29 @@ export class BrowserUI {
       await this.openSingleMerge(sync, link, current, candidate);
     });
   }
-  async check() {
-    if (!this.link?.connected) throw Error('请先在 Chrome 完成配对。');
-    await this.run(() => (this.project ? this.project.check() : this.inspect()));
+  async check(intent: 'check' | 'automatic' | 'inspect' = 'check') {
+    const link = this.link;
+    if (!link?.connected) throw Error('请先在 Chrome 完成连接。');
+    await this.run(async () => {
+      if (this.link !== link || !link.connected)
+        throw Error('浏览器连接已变化，请重新检查差异。');
+      const project = this.project;
+      if (intent === 'inspect' && project) {
+        await v.commands.executeCommand('overleafSync.files.focus');
+        if (this.link !== link || !link.connected)
+          throw Error('浏览器连接已变化，请重新检查差异。');
+      }
+      if (project) await project.check(intent);
+      else await this.inspect(intent === 'inspect' ? intent : 'check');
+      if (intent === 'inspect' && (this.link !== link || !link.connected))
+        throw Error('浏览器连接已变化，请重新检查差异。');
+    });
   }
   async projectAction(name: 'manage' | 'mode' | 'review' | 'batch' | 'sync', local?: string) {
     const p = this.project;
     if (!p || !this.link?.connected) throw Error('请先连接浏览器项目。');
     await this.run(() =>
-      name === 'manage' ? p.check(true) : name === 'mode' ? p.mode() : p.operate(name, local),
+      name === 'manage' ? p.check('edit') : name === 'mode' ? p.mode() : p.operate(name, local),
     );
   }
   async trigger() {
@@ -463,7 +667,7 @@ export class BrowserUI {
       title: row ? row.local + ' · 文件操作' : (link.site === CLOUD ? 'Overleaf 官网' : '第三方平台') + ' · 设置与恢复',
     });
     if (!choice || link !== this.link || this.busy) return;
-    if (choice === '断开浏览器') return this.dispose();
+    if (choice === '断开浏览器' && this.sessionRoot) return this.disconnect(this.sessionRoot);
     if (choice === '更改同步模式') return this.projectAction('mode');
     if (choice === '审阅文件差异') return this.projectAction('review', local);
     if (choice === '管理文件配对') return this.projectAction('manage');

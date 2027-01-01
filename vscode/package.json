@@ -2,7 +2,7 @@
   "name": "overleaf-file-sync",
   "displayName": "Overleaf 文件同步",
   "description": "通过浏览器连接 Overleaf 官网或基于 Overleaf 开发的第三方平台，配对并同步文本文件，也支持 Overleaf Git。",
-  "version": "0.8.2",
+  "version": "0.9.1",
   "publisher": "local-paper-tools",
   "private": true,
   "engines": {
@@ -80,6 +80,11 @@
         "title": "立即同步",
         "category": "Overleaf Sync",
         "icon": "$(sync)"
+      },
+      {
+        "command": "overleafSync.check",
+        "title": "检查差异",
+        "category": "Overleaf Sync"
       },
       {
         "command": "overleafSync.manage",

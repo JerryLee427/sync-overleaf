@@ -26,6 +26,7 @@ export interface Backup {
   target: string;
 }
 type Record = { key: string; hash: string; time: number };
+type CheckIntent = 'verify' | 'inspect';
 export type Editor = () => { version: number; dirty: boolean; text: string } | undefined;
 export type Preview = Awaited<ReturnType<BrowserSync['check']>>;
 const stale = () => Error('检查后文件、编辑器或连接状态发生变化，请重新检查差异。');
@@ -128,7 +129,7 @@ export class BrowserSync {
   }
   // A download is enough to classify changes. Only check() on the opened
   // editor can grant a write, clear an uncertain receipt or archive it.
-  async scan(page: Pick<Snapshot, 'projectId' | 'path' | 'documentId' | 'text'>, issue: string) {
+  async scan(page: Pick<Snapshot, 'projectId' | 'path' | 'documentId' | 'text'>, issue: string, intent: CheckIntent = 'verify') {
     return withLock(this.baseDir, async () => {
       if (this.bindings?.authorized) await this.bindings.verify(this.site, page.projectId, this.local, page);
       const local = await readLocal(this.root, this.local);
@@ -153,7 +154,7 @@ export class BrowserSync {
           : '');
       const equal = local.text === page.text;
       const remoteHash = sha(page.text);
-      if (equal && !blocked) await this.verify(page);
+      if (intent === 'verify' && equal && !blocked) await this.verify(page);
       const direction: Direction | undefined =
         blocked || equal
           ? undefined
@@ -190,7 +191,7 @@ export class BrowserSync {
       };
     });
   }
-  async check() {
+  async check(intent: CheckIntent = 'verify') {
     return withLock(this.baseDir, async () => {
       const page = await this.remote();
       this.bindings?.assertTarget?.(this.site, page.projectId);
@@ -212,7 +213,7 @@ export class BrowserSync {
         pending.root === this.root &&
         keyOf(this.site, pending.local, pending.page) === key;
       let hold = pending;
-      if (!problem && equal && (!pending || (samePair && pending.target === page.text))) {
+      if (intent === 'verify' && !problem && equal && (!pending || (samePair && pending.target === page.text))) {
         await this.verify(page);
         if (pending) {
           await unlink(this.pending);

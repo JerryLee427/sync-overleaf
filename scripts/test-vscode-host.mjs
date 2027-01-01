@@ -48,7 +48,7 @@ try {
       .join('\n'),
   );
   assert.ok(
-    result.status === 0 && output.includes('twenty-three commands and sidebar registered'),
+    result.status === 0 && output.includes('verified palette check and unconnected workspace'),
     output.slice(-1800),
   );
 } finally {

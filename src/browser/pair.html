@@ -8,12 +8,15 @@
   </head>
   <body>
     <main>
-      <header><span>Overleaf 文件同步</span><span>项目与单文件同步 · 0.8.2</span></header>
+      <header><span>Overleaf 文件同步</span><span>项目与单文件同步 · 0.9.1</span></header>
       <h1>连接 VS Code</h1>
       <div id="doc">正在识别来源标签页…</div>
       <p id="experimental" hidden>Overleaf 官网连接为实验功能，请先使用测试项目并确认文件内容。</p>
       <p role="status" id="status"></p>
-      <form hidden>
+      <p id="help" hidden>首次连接请先在 VS Code 发起浏览器连接。找不到窗口时，请确认两端插件已更新至 0.9.1。</p>
+      <form id="connect-form" hidden>
+        <label for="workspace">VS Code 窗口</label>
+        <select id="workspace"></select>
         <fieldset id="scope">
           <legend>连接范围</legend>
           <div class="scope-choices">
@@ -21,22 +24,20 @@
             <label class="scope-option"><input type="radio" name="scope" value="single" /> <span><strong>仅当前文件</strong><small>临时配对一个文件</small></span></label>
           </div>
         </fieldset>
-        <label for="code">一次性配对码</label>
         <div class="entry">
-          <input
-            id="code"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="粘贴 VS Code 生成的配对码"
-            aria-describedby="help"
-            required
-          />
-          <button>连接整个项目</button>
+          <button id="connect" type="submit" hidden>连接整个项目</button>
         </div>
-        <p id="help">从 VS Code 的 Overleaf 侧栏复制配对码。在此选择范围并连接，请勿分享配对码。</p>
       </form>
-      <button id="stop" hidden>断开连接</button>
+      <div id="comparison" hidden>
+        <p id="compare-hint"></p>
+        <output id="sas" aria-live="polite"></output>
+      </div>
+      <div class="tools">
+        <button id="confirm" hidden>继续到 VS Code</button>
+        <button id="cancel" hidden>取消连接</button>
+        <button id="discover" hidden>查找 VS Code</button>
+        <button id="stop" hidden>断开连接</button>
+      </div>
       <section>
         <h2>服务器核对</h2>
         <p id="result" role="status">等待读取</p>
@@ -53,7 +54,7 @@
           <pre id="checks"></pre>
           <small
             >缺失表示接口不可用或读取失败。操作队列、批注和修订字段为 true
-            表示存在对应内容。诊断不包含项目身份、文件名、正文或配对码。</small
+            表示存在对应内容。诊断不包含项目身份、文件名、正文或确认标识。</small
           >
         </details>
         <details>
@@ -61,7 +62,7 @@
           <pre id="navigation">暂无切换</pre>
         </details>
       </section>
-    <footer>连接后请保留此页和原项目页。同步时请勿输入或切换标签页。断开仅结束当前会话，文件配对仍保留。连接异常时请刷新项目页并重新连接。如需重新开始，请在 VS Code 的「管理绑定」中操作。</footer>
+    <footer>连接后可关闭本页，请保留原项目标签页。同步时请勿输入或切换标签页。主动断开后，本次保持断开，下次打开 VS Code 项目时恢复自动连接。如需解除绑定，请在 VS Code 的「管理绑定」中操作。</footer>
     </main>
     <script src="pair.js"></script>
   </body>

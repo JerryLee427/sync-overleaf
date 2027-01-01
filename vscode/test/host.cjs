@@ -11,8 +11,20 @@ exports.run = async function () {
   }
   await extension.activate();
   const registered = await vscode.commands.getCommands(true);
+  const checkId = 'overleafSync.check';
+  const { commands, menus } = extension.packageJSON.contributes;
+  const checks = commands.filter(({ command }) => command === checkId);
+  assert.equal(checks.length, 1);
+  assert.equal(checks[0].title, '检查差异');
+  assert.equal(checks[0].category, 'Overleaf Sync');
+  for (const id of [checkId, 'overleafSync.browserCheck']) {
+    assert(commands.some(({ command }) => command === id), id + ' missing from manifest');
+    const conditions = menus.commandPalette.filter(({ command }) => command === id);
+    assert(conditions.every(({ when }) => when === undefined || when === 'true'), id + ' hidden from command palette');
+  }
   for (const id of [
     'connect',
+    'check',
     'bindings',
     'restart',
     'backups',
@@ -41,9 +53,13 @@ exports.run = async function () {
   assert.equal(vscode.workspace.workspaceFolders.length, 1);
   const folder = vscode.workspace.workspaceFolders[0].uri.fsPath;
   assert(vscode.workspace.isTrusted);
-  await vscode.commands.executeCommand('overleafSync.files.focus');
   const uri = vscode.Uri.file(path.join(folder, 'paper.tex'));
   const bytes = await fs.readFile(uri.fsPath);
+  const entries = (await fs.readdir(folder)).sort();
+  await vscode.commands.executeCommand(checkId);
+  assert.deepEqual((await fs.readdir(folder)).sort(), entries);
+  assert.deepEqual(await fs.readFile(uri.fsPath), bytes);
+  await vscode.commands.executeCommand('overleafSync.files.focus');
   const doc = await vscode.workspace.openTextDocument(uri);
   const original = doc.getText();
   const editor = await vscode.window.showTextDocument(doc, { preserveFocus: false, preview: false });
@@ -62,7 +78,7 @@ exports.run = async function () {
   assert.equal(doc.getText(), original);
   assert.deepEqual(await fs.readFile(uri.fsPath), bytes);
   console.log(
-    'Overleaf Sync: activated, twenty-three commands and sidebar registered, comparison, pairing and transfer resources present, dirty document verified',
+    'Overleaf Sync: registered commands and sidebar, verified palette check and unconnected workspace, resources present and dirty document verified',
     vscode.version,
   );
 };

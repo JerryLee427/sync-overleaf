@@ -2,10 +2,10 @@
   "manifest_version": 3,
   "name": "Overleaf 文件同步 · 连接 VS Code",
   "description": "同步第三方 LaTeX 平台和 Overleaf 官网的文本文件。官网支持为实验功能。",
-  "version": "0.8.2",
+  "version": "0.9.1",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAl2jQR5JHk/EyMnD58iszbFsWaMF9TxYbqbIlSbXF/mreDqwCHWgH6Gxiy7ZBgtbrVjs3Ex9MoQZOygO3ubHu8rutYz+Qpzrf6YWrVNv2t/a8acigFD3uWgSJQlDBkIYc+cGuDYq2hDtG83kbcvN5d4k+AFEhNd6JC9uSV4+bUvBOwziq+s9Fn7TZw9oWsdB904Dz2EhqN5/Aj1D/wcO37oxxjCgiGZ12JC/72/JHY5VXnv7ffPwi9LpQIk+ajknKdR2LYmz3/ZsA1Q2OERTefJIID5A436hV1e2i2SawjcrltW3doH2hMHYPEzaHviE3aQU6y9FgMZUw0Omwrt7XhwIDAQAB",
-  "permissions": ["scripting"],
+  "permissions": ["scripting", "alarms"],
   "host_permissions": ["https://latex.example.org/*", "https://www.overleaf.com/*"],
   "background": {"service_worker": "launch.js"},
   "action": {"default_title": "将当前 LaTeX 源文件连接到 VS Code"},
@@ -13,5 +13,5 @@
     "matches": ["https://latex.example.org/project/*", "https://www.overleaf.com/project/*"],
     "js": ["editor.js"], "world": "MAIN", "run_at": "document_start"
   }],
-  "content_security_policy": {"extension_pages": "default-src 'self'; object-src 'none'; connect-src ws://127.0.0.1:*; frame-ancestors 'none'"}
+  "content_security_policy": {"extension_pages": "default-src 'self'; object-src 'none'; connect-src ws://127.0.0.1:* http://127.0.0.1:*; frame-ancestors 'none'"}
 }

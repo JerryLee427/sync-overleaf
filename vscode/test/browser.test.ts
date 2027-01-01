@@ -2,16 +2,21 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { mkdir, mkdtemp, writeFile, readFile, rm, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createHmac, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { request } from 'node:http';
 import { WebSocket } from 'ws';
 import { BrowserSync } from '../src/browser/sync';
-import { listen } from '../src/browser/transport';
+import { hasBrowserTrust, listen } from '../src/browser/transport';
+import { probe, type Candidate, type Choice } from '../../src/browser/client';
+import { credential } from '../../src/browser/channel';
 import {
-  transcript,
+  VERSION,
   EXTENSION_ID,
   SITE,
   CLOUD,
   SOCKET_PATH,
+  HEALTH_PATH,
+  HEALTH_VERSION_HEADER,
   type Request,
   type Snapshot,
   type Outcome,
@@ -219,127 +224,236 @@ test('a same-site project guard blocks a concurrent browser write before submiss
   expect(writes()).toBe(0);
   expect(await sync.backups()).toHaveLength(0);
 });
-test.each(['site', 'other-extension', 'route', 'bad-proof', 'different-site', 'unauthorized-site'])(
-  'reject %s without disclosing a manuscript',
+function memoryTrust() {
+  const map = new Map<string, string>();
+  return {
+    map,
+    get: async (key: string) => map.get(key),
+    store: async (key: string, value: string) => { map.set(key, value); },
+  };
+}
+
+const ownProject = 'a'.repeat(24);
+
+function network(site = SITE, scope: Choice['scope'] = 'project') {
+  class BrowserSocket extends WebSocket {
+    constructor(url: string) { super(url, { origin: 'chrome-extension://' + EXTENSION_ID }); }
+  }
+  vi.stubGlobal('WebSocket', BrowserSocket);
+  const browser = memoryTrust(), vscode = memoryTrust();
+  const choice = { site, projectId: ownProject, scope };
+  const options = { label: '论文', manual: true, targets: [choice], store: vscode, trustKey: 'dir',
+    confirm: vi.fn(async (_choice: Choice, _comparison: string) => true),
+  };
+  return { browser, vscode, choice, options };
+}
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+async function certify(
+  link: Awaited<ReturnType<typeof listen>>, n: ReturnType<typeof network>,
+  confirmation: (comparison: string) => Promise<boolean> = async () => true,
+  handle: (request: Request) => Promise<Outcome> = async () => ({ kind: 'ok' }),
+) {
+  const candidate = await probe(link.port, n.browser);
+  expect(candidate).toBeDefined();
+  await candidate!.connect(n.choice, confirmation, handle, () => {});
+  return candidate!;
+}
+
+test.each(['site', 'other-extension', 'route', 'version'])(
+  'reject incompatible WebSocket %s before an active session',
   async (scenario) => {
-    let connections = 0;
-    const listener = await listen(
-      () => connections++,
-      () => {},
-    );
+    const n = network();
+    const ready = vi.fn();
+    const link = await listen(ready, () => {}, ['project'], n.options);
     try {
       const origin =
-        scenario === 'site'
-          ? 'https://latex.example.org'
-          : 'chrome-extension://' + (scenario === 'other-extension' ? 'c'.repeat(32) : EXTENSION_ID);
+        scenario === 'site' ? SITE :
+        'chrome-extension://' + (scenario === 'other-extension' ? 'c'.repeat(32) : EXTENSION_ID);
       const path = scenario === 'route' ? '/wrong' : SOCKET_PATH;
-      const client = new WebSocket('ws://127.0.0.1:' + listener.code.split('-')[1] + path, { origin });
-      const messages: unknown[] = [];
+      const client = new WebSocket('ws://127.0.0.1:' + link.port + path, { origin });
+      const received: unknown[] = [];
       await new Promise<void>((resolve) => {
         client.on('error', () => {});
         client.on('close', () => resolve());
-        client.on('message', (raw) => {
-          const message = JSON.parse(raw.toString());
-          messages.push(message);
-          const b = randomUUID();
-          const proof =
-            scenario === 'different-site'
-              ? createHmac('sha256', listener.code.split('-')[2]!)
-                  .update(transcript('chrome', message.hello, b).replace(SITE, 'https://another.example.org'))
-                  .digest('base64')
-              : 'bad';
-          client.send(JSON.stringify({ b, proof, ...(scenario === 'unauthorized-site' ? { site: 'https://www.overleaf.com.invalid' } : {}) }));
+        client.on('message', (wire) => {
+          received.push(JSON.parse(wire.toString()));
+          client.send(JSON.stringify({ kind: 'key', version: VERSION - 1 }));
         });
       });
-      if (scenario === 'different-site') expect(transcript('chrome', 'a', 'b')).toContain(SITE);
-      expect(messages).toEqual(
-        ['bad-proof', 'different-site', 'unauthorized-site'].includes(scenario) ? [{ hello: expect.any(String), version: 6, allowedScopes: ['project', 'single'] }] : [],
-      );
-      expect(connections).toBe(0);
-      expect(listener.connected).toBe(false);
+      expect(received).toEqual(scenario === 'version' ? [
+        { kind: 'hello', version: VERSION, commitment: expect.any(String) },
+      ] : []);
+      expect(ready).not.toHaveBeenCalled();
+      expect(link.connected).toBe(false);
     } finally {
-      listener.dispose();
-    }
-  },
-);
-
-test.each([
-  ['configured platform, project', SITE, false, 'project'],
-  ['configured platform, single file', SITE, false, 'single'],
-  ['Overleaf cloud, project', CLOUD, true, 'project'],
-  ['Overleaf cloud, single file', CLOUD, true, 'single'],
-] as const)(
-  'authenticate %s and bind the link to its site and scope',
-  async (_name, site, sendSite, scope) => {
-    let connected!: () => void;
-    const connectedPromise = new Promise<void>((resolve) => { connected = resolve; });
-    const link = await listen(connected, () => {});
-    const [, port, secret] = link.code.split('-');
-    const b = randomUUID();
-    let hello = '';
-    const client = new WebSocket('ws://127.0.0.1:' + port + SOCKET_PATH, {
-      origin: 'chrome-extension://' + EXTENSION_ID,
-    });
-    try {
-      await new Promise<void>((resolve, reject) => {
-        client.on('error', reject);
-        client.on('message', (raw) => {
-          const msg = JSON.parse(raw.toString());
-          if (msg.hello) {
-            hello = msg.hello;
-            const proof = createHmac('sha256', secret!)
-              .update(transcript('chrome', msg.hello, b, site, scope)).digest('base64');
-            client.send(JSON.stringify({ b, proof, scope, ...(sendSite ? { site } : {}) }));
-          } else {
-            expect(msg.proof).toBe(createHmac('sha256', secret!)
-              .update(transcript('code', hello, b, site, scope)).digest('base64'));
-            client.send(JSON.stringify({ ready: b, version: 6 }));
-            resolve();
-          }
-        });
-      });
-      await connectedPromise;
-      expect(link.connected).toBe(true);
-      expect(link.site).toBe(site);
-      expect(link.scope).toBe(scope);
-      if (scope === 'single')
-        expect(() => link.request({ kind: 'catalog' })).toThrow(/仅允许操作/);
-      expect(Object.getOwnPropertyDescriptor(link, 'site')?.set).toBeUndefined();
-    } finally {
-      client.terminate();
       link.dispose();
     }
   },
 );
 
-test.each(['single', 'unknown', 'tampered'] as const)(
-  'reject incompatible or unauthenticated scope %s before connection', async (scenario) => {
-    let connections = 0;
-    const link = await listen(() => { connections++; }, () => {}, ['project']);
-    const [, port, secret] = link.code.split('-');
-    const b = randomUUID();
-    const client = new WebSocket('ws://127.0.0.1:' + port + SOCKET_PATH, {
-      origin: 'chrome-extension://' + EXTENSION_ID,
+test.each([
+  [SITE, 'project'],
+  [SITE, 'single'],
+  [CLOUD, 'project'],
+  [CLOUD, 'single'],
+] as const)('confirms and binds both ends to %s / %s', async (site, scope) => {
+  const n = network(site, scope), ready = vi.fn(), onComparison = vi.fn();
+  const link = await listen(ready, () => {}, [scope], { ...n.options, onComparison });
+  const snapshot: Snapshot = {
+    projectId: ownProject, documentId: 'd'.repeat(24), path: 'main.tex',
+    editorEpoch: randomUUID(), generation: 0, blocked: '', text: '论文\n', server: 'match',
+  };
+  try {
+    const compare = vi.fn(async (comparison: string) => {
+      expect(n.options.confirm).not.toHaveBeenCalled();
+      expect(ready).not.toHaveBeenCalled();
+      expect(n.vscode.map.size).toBe(0);
+      expect(n.browser.map.size).toBe(0);
+      expect(comparison).toMatch(/^[0-9A-F]{5} [0-9A-F]{5}$/);
+      expect(onComparison).toHaveBeenCalledWith(comparison);
+      return true;
     });
+    const candidate = await certify(link, n, compare, async () => ({ kind: 'page', snapshot }));
+    expect(ready).toHaveBeenCalledOnce();
+    expect(link.connected).toBe(true);
+    expect(candidate.connected).toBe(true);
+    expect(link.site).toBe(site);
+    expect(link.projectId).toBe(ownProject);
+    expect(link.scope).toBe(scope);
+    expect(n.options.confirm).toHaveBeenCalledWith(n.choice, compare.mock.calls[0]![0]);
+    expect(await hasBrowserTrust(n.vscode, n.options.trustKey)).toBe(scope === 'project');
+    expect(n.browser.map.size).toBe(scope === 'project' ? 1 : 0);
+    if (scope === 'single') expect(() => link.request({ kind: 'catalog' })).toThrow(/仅允许操作/);
+    expect(await link.request({ kind: 'read' })).toEqual({ kind: 'page', snapshot });
+    candidate.close();
+  } finally { link.dispose(); }
+});
+
+test('a trusted automatic connection checks the saved target without another browser prompt', async () => {
+  const n = network();
+  const first = await listen(() => {}, () => {}, ['project'], n.options);
+  try { await certify(first, n); } finally { first.dispose(); }
+  const ready = vi.fn(), comparison = vi.fn(async () => true);
+  const options = { ...n.options, manual: false };
+  const another = await listen(ready, () => {}, ['project'], options);
+  try {
+    expect(await probe(another.port, memoryTrust())).toBeUndefined();
+    const wrong = memoryTrust();
+    wrong.map.set(n.browser.map.keys().next().value!, credential());
+    expect(await probe(another.port, wrong)).toBeUndefined();
+    const candidate = await certify(another, n, comparison);
+    expect(ready).toHaveBeenCalledOnce();
+    expect(candidate.offer.targets).toStrictEqual([{ site: SITE, projectId: ownProject }]);
+    expect(candidate.offer.trusted).toBe(true);
+    expect(candidate.offer.manual).toBe(false);
+    expect(comparison).not.toHaveBeenCalled();
+    expect(n.options.confirm).toHaveBeenLastCalledWith(n.choice, '');
+    candidate.close();
+  } finally { another.dispose(); }
+});
+
+test('active workspace keeps its discovery port while a second workspace can connect', async () => {
+  const n = network();
+  const first = await listen(() => {}, () => {}, ['project'], n.options);
+  try {
+    const candidate = await certify(first, n);
+    expect(await probe(first.port, n.browser)).toBeUndefined();
+    expect(await hasBrowserTrust(n.vscode, 'other-dir')).toBe(false);
+    const options = { ...n.options, trustKey: 'other-dir' };
+    const second = await listen(() => {}, () => {}, ['project'], options);
     try {
-      await new Promise<void>((resolve, reject) => {
-        client.on('error', reject);
-        client.on('close', () => resolve());
-        client.on('message', (raw) => {
-          const msg = JSON.parse(raw.toString());
-          expect(msg.allowedScopes).toEqual(['project']);
-          const signedScope = scenario === 'tampered' ? 'single' : 'project';
-          const scope = scenario === 'tampered' ? 'project' : scenario;
-          const proof = createHmac('sha256', secret!)
-            .update(transcript('chrome', msg.hello, b, SITE, signedScope)).digest('base64');
-          client.send(JSON.stringify({ b, site: SITE, scope, proof }));
-        });
-      });
-      expect(connections).toBe(0);
-      expect(link.connected).toBe(false);
-    } finally { client.terminate(); link.dispose(); }
-  },
-);
+      expect(second.port).not.toBe(first.port);
+      const next = await certify(second, { ...n, options });
+      expect(next.connected).toBe(true);
+      expect(candidate.connected).toBe(true);
+      expect(await hasBrowserTrust(n.vscode, 'other-dir')).toBe(true);
+    } finally { second.dispose(); }
+  } finally { first.dispose(); }
+});
+
+test.each([
+  ['different site', { site: CLOUD, projectId: ownProject, scope: 'project' }],
+  ['different project', { site: SITE, projectId: 'b'.repeat(24), scope: 'project' }],
+  ['single scope', { site: SITE, projectId: ownProject, scope: 'single' }],
+] as const)('rejects a mismatched %s without prompting or authorizing', async (_name, choice) => {
+  const n = network(), ready = vi.fn(), closed = vi.fn();
+  const link = await listen(ready, closed, ['project'], n.options);
+  try {
+    const candidate = await probe(link.port, n.browser);
+    expect(candidate).toBeDefined();
+    const confirm = vi.fn(async () => true);
+    await expect(candidate!.connect(choice, confirm, async () => ({ kind: 'ok' }), () => {})).rejects.toThrow();
+    expect(n.options.confirm).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(ready).not.toHaveBeenCalled();
+    expect(closed).not.toHaveBeenCalled();
+    expect(n.vscode.map.size).toBe(0);
+  } finally { link.dispose(); }
+});
+
+test.each(['Chrome', 'VS Code'] as const)('waits for both approvals and respects a cancellation in %s', async (side) => {
+  const n = network(), ready = vi.fn();
+  if (side === 'VS Code') n.options.confirm.mockResolvedValue(false);
+  const link = await listen(ready, () => {}, ['project'], n.options);
+  try {
+    const candidate = await probe(link.port, n.browser);
+    expect(candidate?.offer.targets).toEqual([]);
+    await expect(candidate!.connect(n.choice, async () => side !== 'Chrome',
+      async () => ({ kind: 'ok' }), () => {})).rejects.toThrow();
+    expect(ready).not.toHaveBeenCalled();
+    expect(n.vscode.map.size).toBe(0);
+    expect(n.browser.map.size).toBe(0);
+  } finally { link.dispose(); }
+});
+
+test('expires a waiting session without persisting trust', async () => {
+  const n = network(), closed = vi.fn(), ready = vi.fn();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const link = await listen(ready, closed, ['project'], n.options);
+  try {
+    const trial = await probe(link.port, n.browser);
+    expect(trial).toBeDefined();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(closed).toHaveBeenCalledOnce();
+    expect(ready).not.toHaveBeenCalled();
+    expect(n.vscode.map.size).toBe(0);
+  } finally { link.dispose(); }
+});
+
+test.each(['Chrome', 'VS Code'] as const)('reports a manual disconnect from %s to both sides', async (side) => {
+  const n = network(), closed = vi.fn(), browserClosed = vi.fn();
+  const link = await listen(() => {}, closed, ['project'], n.options);
+  let candidate: Candidate | undefined;
+  try {
+    candidate = await probe(link.port, n.browser);
+    await candidate!.connect(n.choice, async () => true, async () => ({ kind: 'ok' }), browserClosed);
+    if (side === 'Chrome') candidate!.disconnect(); else link.disconnect();
+    await vi.waitFor(() => {
+      expect(closed).toHaveBeenCalledWith(false, true);
+      expect(browserClosed).toHaveBeenCalledWith(true);
+    });
+  } finally { candidate?.close(); link.dispose(); }
+});
+
+test('sends an explicitly resumed session only from a trusted paused offer', async () => {
+  const n = network();
+  const first = await listen(() => {}, () => {}, ['project'], n.options);
+  try { await certify(first, n); } finally { first.dispose(); }
+  const ready = vi.fn();
+  const paused = await listen(ready, () => {}, ['project'], { ...n.options, manual: false, paused: true });
+  try {
+    const candidate = await probe(paused.port, n.browser);
+    expect(candidate?.offer.paused).toBe(true);
+    await expect(candidate!.connect(n.choice, async () => true, async () => ({ kind: 'ok' }),
+      () => {})).rejects.toThrow();
+    const resume = { ...n.choice, resume: true } as const;
+    await certify(paused, { ...n, choice: resume });
+    expect(ready).toHaveBeenCalledOnce();
+    expect(n.options.confirm).toHaveBeenLastCalledWith(resume, '');
+  } finally { paused.dispose(); }
+});
+
 
 test('a verified baseline at one site never establishes a baseline at the other site', async () => {
   const { home, root, file, page } = await setup();
@@ -413,7 +527,7 @@ test('binding migration waits for confirmation and survives project lock and sav
   await oldGuard.activate(SITE, page.projectId);
   const singleGuard = new BindingGuard(home, root, () => true, false);
   prompts.messages = [];
-  await expect(singleGuard.prepare(SITE, page.projectId, false)).rejects.toThrow(/单文件连接不会解除/);
+  await expect(singleGuard.prepare(SITE, page.projectId, 'single')).rejects.toThrow(/单文件连接不会解除/);
   expect(prompts.messages).toEqual([]);
   expect(await oldStore.load()).toEqual(previous);
   let connected = true;
@@ -538,36 +652,76 @@ test('a paused Git record does not block recovering this workspace browser pendi
   await recovered.archive(pending);
 });
 
-test('authenticated 0.3 client is told to upgrade before receiving requests', async () => {
-  let old = false;
-  const link = await listen(
-    () => {
-      throw Error('incompatible peer');
-    },
-    (flag) => (old = !!flag),
-  );
-  const [, port, secret] = link.code.split('-');
-  const client = new WebSocket('ws://127.0.0.1:' + port + SOCKET_PATH, {
-    origin: 'chrome-extension://' + EXTENSION_ID,
-  });
-  const b = randomUUID();
-  await new Promise<void>((resolve) => {
-    client.on('close', () => resolve());
-    client.on('message', (raw) => {
-      const msg = JSON.parse(raw.toString());
-      if (msg.hello)
-        client.send(
-          JSON.stringify({
-            b,
-            scope: 'project',
-            proof: createHmac('sha256', secret!)
-              .update(transcript('chrome', msg.hello, b))
-              .digest('base64'),
-          }),
-        );
-      else client.send(JSON.stringify({ ready: b }));
+test('local discovery answers only the exact Chrome HEAD and returns no project data', async () => {
+  const n = network();
+  const ready = vi.fn();
+  const link = await listen(ready, () => {}, ['project'], n.options);
+  const allowedOrigin = 'chrome-extension://' + EXTENSION_ID;
+  const host = '127.0.0.1:' + link.port;
+  const inspect = (method = 'HEAD', url = HEALTH_PATH, origin: string | undefined = allowedOrigin, authority = host) =>
+    new Promise<{ status?: number; headers: import('node:http').IncomingHttpHeaders; body: string }>((resolve, reject) => {
+      const req = request({
+        host: '127.0.0.1', port: link.port, method, path: url,
+        headers: { Host: authority, ...(origin ? { Origin: origin } : {}) },
+      }, res => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', chunk => { body += chunk; });
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+        res.on('error', reject);
+      });
+      req.once('error', reject);
+      req.end();
     });
-  });
-  expect(old).toBe(true);
-  expect(link.connected).toBe(false);
+  try {
+    const good = await inspect();
+    expect(good.status).toBe(204);
+    expect(good.headers[HEALTH_VERSION_HEADER.toLowerCase()]).toBe(String(VERSION));
+    expect(good.headers['cache-control']).toBe('no-store');
+    expect(good.headers['access-control-allow-origin']).toBe(allowedOrigin);
+    expect(good.headers['access-control-expose-headers']).toBe(HEALTH_VERSION_HEADER);
+    expect(good.headers['access-control-allow-credentials']).toBeUndefined();
+    expect(good.body).toBe('');
+    const rejected = await Promise.all([
+      inspect('GET'), inspect('HEAD', HEALTH_PATH + '?project=abc'),
+      inspect('HEAD', HEALTH_PATH, SITE), inspect('HEAD', HEALTH_PATH, ''),
+      inspect('HEAD', HEALTH_PATH, allowedOrigin, 'localhost:' + link.port),
+    ]);
+    for (const result of rejected) {
+      expect(result.status).toBe(404);
+      expect(result.headers[HEALTH_VERSION_HEADER.toLowerCase()]).toBeUndefined();
+      expect(result.headers['access-control-allow-origin']).toBeUndefined();
+      expect(result.body).toBe('');
+    }
+    expect(ready).not.toHaveBeenCalled();
+    expect(link.connected).toBe(false);
+  } finally {
+    link.dispose();
+  }
+});
+
+test('discovery identifies a listener across probes without reusing its identity after reopening', async () => {
+  const n = network();
+  const first = await listen(() => {}, () => {}, ['project'], n.options);
+  let firstId: string | undefined;
+  try {
+    const a = await probe(first.port, n.browser);
+    const b = await probe(first.port, n.browser);
+    expect(a?.offer.windowId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(a?.offer.windowId).toBe(b?.offer.windowId);
+    firstId = a?.offer.windowId;
+    a?.close();
+    b?.close();
+  } finally {
+    first.dispose();
+  }
+  const next = await listen(() => {}, () => {}, ['project'], n.options);
+  try {
+    const c = await probe(next.port, n.browser);
+    expect(c?.offer.windowId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(c?.offer.windowId).not.toBe(firstId);
+    c?.close();
+  } finally {
+    next.dispose();
+  }
 });

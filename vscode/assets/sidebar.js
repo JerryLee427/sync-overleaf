@@ -217,7 +217,8 @@ function project(b, q) {
     hold = count('hold'),
     broken = count('error'),
     conflicts = count('conflict');
-  const pending = n - count('equal'),
+  const equal = count('equal'),
+    pending = n - equal,
     pull = count('pull'),
     push = count('push');
   const error = b.state === '需重新检查' || b.detail.includes('未能恢复原选择');
@@ -253,7 +254,13 @@ function project(b, q) {
   if (error) control(status, '重新连接', 'browserDisconnect', 'wide outline', 'link', 'reconnect');
   if (b.source === 'Overleaf 官网')
     control(status, '切换到 Overleaf Git', 'connect', 'wide outline switchConnection', 'cloud').disabled = b.busy;
+  const checkedAt = q.checked || b.previousChecked;
+  const time = checkedAt
+    ? new Date(checkedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+    : '—';
+  const timeLabel = !q.checked && b.previousChecked ? '上次检查（重连前）' : '上次检查';
   if (!n) {
+    if (checkedAt) metrics(status, [[timeLabel, time]]);
     node(
       status,
       'p',
@@ -273,11 +280,9 @@ function project(b, q) {
     'primary wide',
     'sync',
   );
-  const time = q.checked
-    ? new Date(q.checked).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
-    : '—';
   metrics(status, [
-    ['上次检查', time],
+    [timeLabel, time],
+    ['一致 / 有差异', q.checked ? equal + ' / ' + (pull + push + count('first') + conflicts) : '—'],
     ['待接收 / 待推送', q.checked ? pull + ' / ' + push : '—'],
   ]);
   if (error || hold) control(status, '重新开始', 'restart', 'settings', 'gear');
@@ -291,9 +296,8 @@ function project(b, q) {
 }
 function browser(b) {
   if (!b.connected) {
-    const top = heading('info', '等待 Chrome 配对');
-    node(top, 'p', 'muted', '浏览器 · 等待配对');
-    node(top, 'p', '', '配对码已复制。回到项目页，点击 Chrome 扩展并粘贴。两分钟内有效。');
+    const top = heading('info', b.state || '等待 Chrome 连接');
+    node(top, 'p', '', b.detail);
     control(top, '取消连接', 'browserDisconnect', 'wide outline');
   } else if (b.project) project(b, b.project);
   else {
@@ -334,22 +338,26 @@ function restoreFocus(focus) {
 function render(m) {
   const focus = document.activeElement?.dataset.key ?? pendingFocus;
   app.replaceChildren();
-  app.className = m.browser ? 'browser' : '';
+  app.className = m.browser && !m.browser.passive ? 'browser' : '';
   syncFolder(m.folder, !m.folder?.invalid && (m.browser?.busy || m.state === '同步中…'));
   if (m.folder?.invalid) {
     control(app, '备份管理', 'backups', 'bindings', 'clock');
     restoreFocus(focus);
     return;
   }
-  if (m.browser) browser(m.browser);
+  if (m.browser && !m.browser.passive) browser(m.browser);
   else if (m.project) git(m);
   else {
     app.className = 'welcome';
-    heading(m.issue ? 'warn' : 'quiet', m.state === '浏览器已断开' ? '连接已断开' : '连接论文项目');
-    node(app, 'p', 'muted', m.issue || '打开本地文件夹，选择要同步的文本文件。');
+    const passive = m.browser?.passive ? m.browser : undefined;
+    heading(m.issue ? 'warn' : 'quiet', passive?.state ||
+      (m.state === '浏览器已断开' ? '连接已断开' : '连接论文项目'));
+    node(app, 'p', 'muted', passive?.detail || m.issue || '打开本地文件夹，选择要同步的文本文件。');
+    if (passive?.passive === 'paused')
+      control(app, '重新连接', 'browserDisconnect', 'primary wide', 'link', 'reconnect');
     const browserButton = hint(
       control(app, '浏览器连接项目', 'browserProject', 'primary wide', 'link'),
-      '浏览器连接项目 · 在 Chrome 配对页选择整个项目或仅当前文件',
+      '浏览器连接项目 · 在 Chrome 连接页选择整个项目或仅当前文件',
     );
     welcomeDescription(browserButton, 'browserDescription', '用 Chrome 同步项目或单个文件，无需会员。第三方网站不保证同步成功。');
     const gitButton = hint(

@@ -1,4 +1,5 @@
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
+import { assertConnectionTestPortsFree, isConnectionHealthCheck } from './port-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, writeFile, rm, realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -9,6 +10,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from '@playwright/test';
 import { checkBrowser } from '../../scripts/check-browser.mjs';
 import { browserSite } from '../../scripts/browser-site.mjs';
+import { host } from './packaged-host.mjs';
+import { chooseConnection, confirmConnection, manualOfferAvailable, openConnectionPage, stopConnection, waitForManualOffer } from './connect-fixture.mjs';
+
+beforeEach(assertConnectionTestPortsFree);
 
 const require = createRequire(new URL('../../vscode/package.json', import.meta.url));
 const { buildSync } = require('esbuild'),
@@ -19,162 +24,12 @@ const officialOrigin = 'https://www.overleaf.com';
 const otherOrigin =
   configuredOrigin === 'https://other.example.org' ? 'https://different.example.org' : 'https://other.example.org';
 const extensionId = 'knfgfamcennaklfimocpikmclgjhnphe';
-const noop = () => {};
 async function until(predicate, description) {
   for (let i = 0; i < 150; i++) {
     if (await predicate()) return;
     await sleep(50);
   }
   assert.fail(description());
-}
-
-// Host boundary only. The entire packaged activate(), command handlers, diff
-// provider, file IO, WebSocket server and checks run unmodified.
-async function host(root, home, script, bindingId) {
-  const commands = new Map(),
-    errors = [],
-    warnings = [],
-    diffs = [],
-    docs = [],
-    workspaceState = new Map(bindingId ? [['overleafSync.binding', bindingId]] : []);
-  let sidebar,
-    pick,
-    selectPair = () => undefined,
-    selectDirection = () => 'skip',
-    heldPair,
-    heldCompare,
-    heldReview,
-    clipboard = '',
-    provider,
-    accept = true;
-  const uri = (o) => ({ ...o, toString: () => o.scheme + ':' + o.path });
-  const mock = {
-    QuickPickItemKind: { Separator: -1 },
-    ThemeColor: class {},
-    StatusBarAlignment: { Left: 1 },
-    OverviewRulerLane: { Right: 1 },
-    ViewColumn: { Active: 1 },
-    EventEmitter: class {
-      fire() {}
-    },
-    Uri: { from: uri, joinPath: (_, ...parts) => uri({ scheme: 'file', path: parts.join('/') }) },
-    languages: { registerCodeLensProvider: noop },
-    env: {
-      clipboard: {
-        readText: async () => clipboard,
-        writeText: async (s) => {
-          clipboard = s;
-        },
-      },
-    },
-    window: {
-      createWebviewPanel: (type) => {
-        assert.ok(['overleafSync.compare', 'overleafSync.pairing', 'overleafSync.review'].includes(type), type);
-        let receive, onDispose, disposed = false;
-        const panel = {
-          webview: {
-            cspSource: 'test:',
-            asWebviewUri: (value) => value,
-            onDidReceiveMessage: (fn) => { receive = fn; return { dispose: noop }; },
-            postMessage: async (message) => {
-              if (type === 'overleafSync.review') {
-                if (heldReview?.dispatch) await heldReview.dispatch(message);
-                return true;
-              }
-              if (message.kind !== 'init') return true;
-              const data = message.data;
-              if (type === 'overleafSync.compare') {
-                assert.equal(typeof data.local, 'string');
-                assert.equal(typeof data.remote, 'string');
-                diffs.push([data.local, data.remote, data.status, data]);
-                if (data.decide || data.acknowledge) {
-                  const decision = data.acknowledge ? 'skip' : selectDirection(data);
-                  if (decision === 'hold') heldCompare = { receive, panel, data };
-                  else setImmediate(() => decision === undefined ? panel.dispose() : receive({ kind: 'decide', decision }));
-                }
-              } else {
-                const selected = selectPair(data);
-                if (selected === 'hold') heldPair = { receive, panel, data };
-                else setImmediate(() => receive(selected ? { kind: 'save', ...selected } : { kind: 'cancel' }));
-              }
-              return true;
-            },
-            set html(html) {
-              if (type === 'overleafSync.review') {
-                heldReview = { receive, panel, html, dispatch: undefined };
-              } else queueMicrotask(() => !disposed && receive({ kind: 'ready' }));
-            },
-          },
-          onDidDispose: (fn) => { onDispose = fn; },
-          dispose: () => { if (!disposed) { disposed = true; onDispose?.(); } },
-        };
-        return panel;
-      },
-      createStatusBarItem: () => ({ show: noop, hide: noop }),
-      createTextEditorDecorationType: noop,
-      registerWebviewViewProvider: (_, value) => (sidebar = value),
-      visibleTextEditors: [],
-      onDidChangeVisibleTextEditors: noop,
-      showQuickPick: async (items, opt) => (pick ? pick(items, opt) : items[0]),
-      showInformationMessage: async (_, opt, label) => label,
-      showWarningMessage: async (message, opt, label) => {
-        warnings.push({ message, opt, label });
-        return accept ? label : undefined;
-      },
-      showErrorMessage: async (e) => {
-        errors.push(e);
-      },
-    },
-    workspace: {
-      textDocuments: docs,
-      workspaceFolders: [{ uri: { scheme: 'file', fsPath: root } }],
-      isTrusted: true,
-      onDidCloseTextDocument: noop,
-      onDidChangeTextDocument: noop,
-      registerTextDocumentContentProvider: (_, p) => {
-        provider = p;
-      },
-    },
-    commands: {
-      registerCommand: (name, fn) => commands.set(name, fn),
-      executeCommand: async (name) => assert.fail('unexpected legacy command ' + name),
-    },
-  };
-  const exports = {};
-  const mod = { exports };
-  const { compileFunction } = await import('node:vm');
-  compileFunction(script, ['require', 'module', 'exports'])(
-    (s) => (s === 'vscode' ? mock : require(s)),
-    mod,
-    exports,
-  );
-  await mod.exports.activate({
-    subscriptions: [],
-    extensionUri: uri({ scheme: 'file', path: '/extension' }),
-    workspaceState: { get: (key) => workspaceState.get(key), update: async (key, value) => { workspaceState.set(key, value); } },
-    secrets: { get: async () => undefined },
-    globalStorageUri: { fsPath: home },
-  });
-  return {
-    diffs,
-    errors,
-    warnings,
-    docs,
-    accept: (value) => {
-      accept = value;
-    },
-    clip: () => clipboard,
-    settings: () => commands.get('overleafSync.settings')(),
-    run: (cmd, arg) => commands.get('overleafSync.browser' + cmd)(arg),
-    runRaw: (cmd, arg) => commands.get('overleafSync.' + cmd)(arg),
-    pick: (fn) => (pick = fn),
-    pairing: (fn) => { heldPair = undefined; selectPair = fn; },
-    direction: (fn) => { heldCompare = undefined; selectDirection = fn; },
-    heldPair: () => heldPair,
-    heldCompare: () => heldCompare,
-    heldReview: () => heldReview,
-    model: () => sidebar.browser,
-  };
 }
 
 for (const origin of [configuredOrigin, officialOrigin]) {
@@ -225,12 +80,15 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
     await gitHost.run(command);
     assert.match(gitHost.warnings.at(-1).message, /已连接 Overleaf Git/);
     assert.deepEqual(gitHost.errors, []);
-    assert.equal(gitHost.clip(), '', 'a blocked connection must not issue a pairing code');
+    assert.equal(gitHost.clipboardWrites(), 0);
+    assert.equal(await manualOfferAvailable(), false, 'a blocked connection must not offer browser access');
   }
-  let api = await host(root, home, Buffer.from(vsix['extension/dist/extension.cjs']).toString());
-  t.after(async () => {
-    await api.run('Disconnect');
-  });
+  gitHost.close();
+  const script = Buffer.from(vsix['extension/dist/extension.cjs']).toString();
+  let api = await host(root, home, script);
+  const clipboardText = 'user text already copied';
+  api.seedClipboard(clipboardText);
+  t.after(() => api.close());
   const fixture = buildSync({
     entryPoints: ['tests/browser-sync/offline.jsx'],
     bundle: true,
@@ -276,6 +134,7 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
     if (mode === 'save') remote = text;
   });
   await browser.route('**/*', async (route) => {
+    if (isConnectionHealthCheck(route.request())) return route.continue();
     const url = route.request().url();
     if (url === otherOrigin + '/project/' + '1'.repeat(24))
       return route.fulfill({ contentType: 'text/html', body: '<p>Other site</p>' });
@@ -329,32 +188,36 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
   const local = initial.replace('标题', '本地标题');
   const crlf = (s) => s.replaceAll('\n', '\r\n');
   await writeFile(file, crlf(local));
-  const pair = async (project = false, alreadyStarted = false, expectFailure = false,
-    scope = project ? 'project' : 'single', expectedScope = scope) => {
+  const openPanel = async () => {
+    const panel = await openConnectionPage(browser, id);
+    panel.on('console', (msg) => messages.push(msg.text()));
+    return panel;
+  };
+  const disconnect = async (panel) => {
+    if (api.model()?.connected) {
+      await stopConnection(panel);
+      await until(() => !api.model()?.connected, () => 'Chrome did not disconnect the session');
+    }
+    await panel.close();
+  };
+  let screenshotted = false;
+  const pair = async (project = false, alreadyStarted = false, scope = project ? 'project' : 'single') => {
     const before = api.diffs.length;
     if (!alreadyStarted) await api.run(project ? 'Project' : 'Connect');
-    assert.match(api.clip(), /^OL1-/, api.errors.join());
-    const panel = await browser.newPage();
-    panel.on('console', (msg) => messages.push(msg.text()));
-    await panel.goto('chrome-extension://' + extensionId + '/pair.html#' + id);
-    await panel
-      .waitForFunction(
-        () => !document.querySelector('form').hidden || document.querySelector('#status').textContent,
-        undefined,
-        { timeout: 3500 },
-      )
-      .catch(async () => assert.fail([await panel.locator('body').innerText(), messages].join()));
-    assert.equal(await panel.locator('form').isVisible(), true, await panel.locator('body').innerText());
-    assert.equal(await panel.locator('input[name="scope"][value="project"]').isChecked(), true,
-      'project scope must be selected by default');
-    if (process.env.OVERLEAF_PAIR_SCREENSHOTS && origin === configuredOrigin && before === 0) {
+    const panel = await openPanel();
+    await panel.locator('#confirm').waitFor({ state: 'visible' });
+    const defaultScope = project ? 'project' : 'single';
+    await panel.waitForFunction((scope) =>
+      document.querySelector('input[name="scope"]:checked')?.value === scope, defaultScope);
+    if (process.env.OVERLEAF_PAIR_SCREENSHOTS && origin === configuredOrigin && !screenshotted && project) {
+      screenshotted = true;
       await mkdir(process.env.OVERLEAF_PAIR_SCREENSHOTS, { recursive: true });
       await panel.setViewportSize({ width: 820, height: 900 });
       await panel.emulateMedia({ colorScheme: 'light' });
-      assert.equal(await panel.locator('#code').inputValue(), '', 'screenshots must not contain a pairing code');
-      await panel.screenshot({ path: join(process.env.OVERLEAF_PAIR_SCREENSHOTS, 'chrome-project.png'), fullPage: true });
+      assert.equal(await panel.locator('#code').count(), 0, 'the UI must not request a pairing code');
+      await panel.screenshot({ path: join(process.env.OVERLEAF_PAIR_SCREENSHOTS, 'chrome-project.png'), fullPage: true, mask: [panel.locator('#sas')] });
       await panel.locator('input[name="scope"][value="single"]').check();
-      await panel.screenshot({ path: join(process.env.OVERLEAF_PAIR_SCREENSHOTS, 'chrome-single.png'), fullPage: true });
+      await panel.screenshot({ path: join(process.env.OVERLEAF_PAIR_SCREENSHOTS, 'chrome-single.png'), fullPage: true, mask: [panel.locator('#sas')] });
       await panel.locator('input[name="scope"][value="project"]').check();
     }
     if (process.env.OVERLEAF_SYNC_UI_OUTPUT && before === 0) {
@@ -385,33 +248,30 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
       assert(await panel.locator('#checks').isVisible());
       await details.click();
     }
-    if (scope === 'single') await panel.locator('input[name="scope"][value="single"]').check();
-    await panel.fill('#code', api.clip());
-    await panel.locator('form button').click();
+    await chooseConnection(panel, scope);
+    await confirmConnection(panel);
     await until(
-      () => expectFailure ? api.errors.length > 0 : (expectedScope === 'project' ? /已检查|尚未配对/.test(api.model()?.state) : api.diffs.length > before),
+      () => scope === 'project' ? /已检查|尚未配对/.test(api.model()?.state) : api.diffs.length > before,
       () => [messages, api.errors].flat().join(),
     );
-    assert.equal(api.clip(), '');
-    if (!expectFailure) {
-      assert.equal(await panel.locator('input[name="scope"][value="' + expectedScope + '"]').isChecked(), true,
-        'the selected scope should match the session');
-      assert.equal(await panel.locator('input[name="scope"][value="' + expectedScope + '"]').isDisabled(), true,
-        'scope cannot be changed during a session');
+    assert.equal(api.clip(), clipboardText);
+    assert.equal(api.clipboardReads(), 0);
+    assert.equal(api.clipboardWrites(), 0);
+    await panel.locator('#stop').waitFor({ state: 'visible' });
+    for (const input of await panel.locator('input[name="scope"]').all()) {
+      assert.equal(await input.isDisabled(), true, 'scope cannot change during a session');
     }
+    assert.equal(await panel.locator('input[name="scope"][value="' + scope + '"]').isChecked(), true,
+      'the selected scope should match the session');
     return panel;
   };
-  // The legacy single-file command remains supported, but an incompatible
-  // project choice must be rejected without widening its scope.
+  // The single-file command must not allow wider project access.
   await api.run('Connect');
-  const oldCommand = await browser.newPage();
-  oldCommand.on('console', (msg) => messages.push(msg.text()));
-  await oldCommand.goto('chrome-extension://' + extensionId + '/pair.html#' + id);
-  await oldCommand.fill('#code', api.clip());
-  await oldCommand.locator('form button').click();
-  await oldCommand.waitForFunction(() => /仅允许连接当前文件/.test(document.querySelector('#status').textContent), undefined, { timeout: 5000 });
-  assert.equal(await oldCommand.locator('input[name="scope"][value="project"]').isChecked(), true);
-  assert.equal(api.diffs.length, 0, 'rejected project scope must not read a local file');
+  const oldCommand = await openPanel();
+  await oldCommand.waitForFunction(() =>
+    document.querySelector('input[name="scope"][value="single"]').checked &&
+    document.querySelector('input[name="scope"][value="project"]').disabled);
+  assert.equal(api.diffs.length, 0, 'a disallowed project scope must not read a local file');
   assert.equal(await readFile(file, 'utf8'), crlf(local));
   await oldCommand.close();
   await api.run('Disconnect');
@@ -459,6 +319,21 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
   api.accept(true);
   const log = () => tab.evaluate(() => window.fixture.log);
   assert.deepEqual(await log(), []);
+  const previousDiffs = api.diffs.length;
+  await api.runRaw('check');
+  assert.equal(api.diffs.length, previousDiffs + 1, 'the palette command opens another file comparison');
+  const comparison = api.diffs.at(-1)[3];
+  assert.deepEqual([comparison.local, comparison.remote], [local, initial]);
+  assert.ok(!comparison.decide && !comparison.merge && !comparison.acknowledge);
+  assert.deepEqual(api.invoked, [], 'single-file checks show a comparison directly');
+  assert.deepEqual(await log(), []);
+  assert.equal(await readFile(file, 'utf8'), crlf(local));
+  await api.run('Push');
+  assert.match(api.errors.pop(), /请先检查差异.*禁止写入/);
+  assert.deepEqual(await log(), [], 'a palette check does not authorize a later push');
+  assert.equal(remote, initial);
+  await api.run('Check');
+  assert.equal(api.diffs.at(-1)[3].decide, true, 'the existing check still offers the normal comparison choices');
   await api.run('Push');
   assert.deepEqual(api.errors, []);
   assert.deepEqual(await log(), [[{ from: 0, to: 0, insert: '本地' }]]);
@@ -603,11 +478,21 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
   assert.match(api.errors.pop(), /网页已写入.*待核验/);
   const count = (await log()).length;
   assert.equal(count, 6);
+  const pendingKey = createHash('sha256').update((await realpath(root)).normalize('NFC').toLowerCase()).digest('hex');
+  const pendingFile = join(home, 'browser', pendingKey, 'pending.json');
+  const pendingBeforeCheck = await readFile(pendingFile, 'utf8');
+  const diffsBeforePendingCheck = api.diffs.length;
+  await api.runRaw('check');
+  assert.equal(api.diffs.length, diffsBeforePendingCheck + 1);
+  assert.match(api.diffs.at(-1)[2], /待核验/);
+  assert.ok(!api.diffs.at(-1)[3].acknowledge, 'checking from the palette cannot archive a pending receipt');
+  assert.equal(await readFile(pendingFile, 'utf8'), pendingBeforeCheck);
+  assert.equal((await log()).length, count, 'the palette command cannot replay the previous write');
   await api.run('Check');
   assert.match(api.diffs.at(-1)[2], /待核验/);
   await api.run('Push');
   assert.match(api.errors.pop(), /禁止/);
-  await panel.close();
+  await disconnect(panel);
   await sleep(120);
   mode = 'save';
   remote = '% 新修改\n' + local;
@@ -622,7 +507,7 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
   });
   await api.run('Push');
   assert.match(api.errors.pop(), /断开/);
-  await next.close();
+  await disconnect(next);
   await tab.evaluate(() => {
     window.fixture.state.id = window.fixture.model.doc_id;
   });
@@ -631,13 +516,13 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
   await api.run('Push');
   assert.match(api.errors.pop(), /断开/);
   assert.equal((await log()).length, count);
-  await replaced.close();
+  await disconnect(replaced);
   await tab.goto(site + '?legacy');
   await tab.waitForFunction(() => !!window.fixture);
   const legacy = await pair();
   assert.match(api.diffs.at(-1)[2], /仅预览/);
   assert.equal(api.diffs.at(-1)[1], initial);
-  await legacy.close();
+  await disconnect(legacy);
   await sleep(100);
   await tab.goto(site + '?project');
   await tab.waitForFunction(() => !!window.fixture);
@@ -722,6 +607,17 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
   api.pick((items) => items.find((i) => i.mode === 'auto'));
   await api.run('Mode');
   copies.set(extra, '% remote\n' + copies.get(extra));
+  const unchangedLocal = await Promise.all([a, b, c].map((path) => readFile(path, 'utf8')));
+  await api.runRaw('check');
+  assert.deepEqual(api.errors, []);
+  assert.deepEqual(api.invoked, ['overleafSync.files.focus'], 'the palette command reveals project differences in the sidebar');
+  assert.equal(api.model().project.mode, '自动双向');
+  assert.deepEqual(rows().map((row) => row.status), [
+    '本地已改 · 待推送', '本地已改 · 待推送', '网页已改 · 待接收',
+  ]);
+  assert.deepEqual(await Promise.all([a, b, c].map((path) => readFile(path, 'utf8'))), unchangedLocal);
+  assert.equal(remote, initial);
+  assert.deepEqual(await log(), [], 'checking differences in auto mode must not submit a write');
   await api.run('Sync');
   assert.deepEqual(api.errors, []);
   assert.equal((await log()).length, 2);
@@ -735,13 +631,15 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
   let reconnected = await pair(true);
   assert.equal(rows().length, 3);
   assert.equal(api.model().project.mode, '自动双向');
-  // The recovery button ends only the old session and offers a pairing code
-  // pinned to the same site and project, retaining mappings and content.
+  // The recovery button opens a request for the same site and project,
+  // retaining mappings, mode and content.
   const beforeReconnectRows = rows().map((r) => [r.local, r.path, r.documentId]);
   const beforeReconnectContent = await readFile(a, 'utf8');
   const beforeReconnectRemote = remote;
   await api.run('Disconnect', 'reconnect');
-  assert.match(api.clip(), /^OL1-/);
+  const recovery = await waitForManualOffer();
+  assert.deepEqual(recovery.offer.allowedScopes, ['project']);
+  recovery.close();
   await reconnected.close();
   reconnected = await pair(true, true);
   assert.deepEqual(rows().map((r) => [r.local, r.path, r.documentId]), beforeReconnectRows);
@@ -835,8 +733,7 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
   const disconnectedManage = api.run('Manage');
   await until(() => api.heldPair(), () => 'pairing view did not open before disconnect');
   const beforeDisconnect = api.heldPair();
-  await reconnected.close();
-  await until(() => !api.model()?.connected, () => 'closing Chrome did not disconnect');
+  await disconnect(reconnected);
   beforeDisconnect.receive({ kind: 'save', pairs: beforeDisconnect.data.pairs, excluded: beforeDisconnect.data.excluded });
   await disconnectedManage;
   assert.match(api.errors.pop(), /状态已变化/);
@@ -847,7 +744,7 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
     ['sub/main.tex', 'sub/main.tex', sub],
     ['draft.tex', 'sub/nested/extra.tex', extra],
   ]);
-  await finalPanel.close();
+  await disconnect(finalPanel);
   await until(() => !api.model()?.connected, () => 'original site did not disconnect');
 
   // Both deployments intentionally use the same project and document IDs and
@@ -862,7 +759,7 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
   assert.equal(api.model().project.site, alternateOrigin);
   assert.equal(api.model().source, alternateOrigin === officialOrigin ? 'Overleaf 官网' : '第三方平台');
   assert.deepEqual(rows(), []);
-  await alternatePanel.close();
+  await disconnect(alternatePanel);
   await until(() => !api.model()?.connected, () => 'alternate site did not disconnect');
 
   await tab.goto(site + '?project');
@@ -876,7 +773,7 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
     ['sub/main.tex', 'sub/main.tex', sub],
     ['draft.tex', 'sub/nested/extra.tex', extra],
   ]);
-  await restoredPanel.close();
+  await disconnect(restoredPanel);
   await until(() => !api.model()?.connected, () => 'original site did not disconnect before migration');
 
   // Reopen the same site/project in another workspace. Cancellation at either
@@ -902,7 +799,7 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
   const oldSub = await readFile(b, 'utf8');
   const oldExtra = await readFile(c, 'utf8');
   const priorRemote = await log();
-  const oneFile = await pair(true, false, false, 'single');
+  const oneFile = await pair(true, false, 'single');
   assert.equal(singlePicks, 1, 'single mode should ask for one local file after pairing');
   assert.equal(api.model().project, undefined, 'single mode must not create a project session');
   assert.equal(api.diffs.at(-1)[3].localPath, 'draft.tex');
@@ -910,7 +807,7 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
   assert.equal(await readFile(b, 'utf8'), oldSub);
   assert.equal(await readFile(c, 'utf8'), oldExtra);
   assert.deepEqual(await log(), priorRemote);
-  await oneFile.close();
+  await disconnect(oneFile);
   await until(() => !api.model()?.connected, () => 'single file session did not disconnect');
 
   // Closing the local file picker after the unified connection must leave the
@@ -918,13 +815,9 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
   let cancelledFilePick = false;
   api.pick(() => { cancelledFilePick = true; return undefined; });
   await api.run('Project');
-  assert.match(api.clip(), /^OL1-/);
-  const noFile = await browser.newPage();
-  noFile.on('console', (msg) => messages.push(msg.text()));
-  await noFile.goto('chrome-extension://' + extensionId + '/pair.html#' + id);
-  await noFile.locator('input[name="scope"][value="single"]').check();
-  await noFile.fill('#code', api.clip());
-  await noFile.locator('form button').click();
+  const noFile = await openPanel();
+  await chooseConnection(noFile, 'single');
+  await confirmConnection(noFile);
   await until(() => cancelledFilePick, () => 'local file selection did not appear');
   await until(() => !api.model()?.connected, () => 'cancelling the local file picker did not disconnect');
   assert.deepEqual(await readFile(oldRecord), oldBytes, 'cancelling single-file selection must preserve the project mapping');
@@ -943,12 +836,14 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
     ['sub/main.tex', 'sub/main.tex', sub],
     ['draft.tex', 'sub/nested/extra.tex', extra],
   ]);
-  await afterSingle.close();
+  await disconnect(afterSingle);
   await until(() => !api.model()?.connected, () => 'project session did not disconnect after single-file use');
   const otherRoot = join(tmp, 'other-project');
   await mkdir(otherRoot);
   await writeFile(join(otherRoot, 'main.tex'), 'other local\n');
-  api = await host(otherRoot, home, Buffer.from(vsix['extension/dist/extension.cjs']).toString());
+  api.close();
+  api = await host(otherRoot, home, script);
+  api.seedClipboard(clipboardText);
   const openSavedBinding = async () => {
     api.pick((items) => {
       const detail = items.find((item) => item.command === 'detail' && item.binding?.site === origin);
@@ -958,15 +853,28 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
       return reconnect;
     });
     await api.runRaw('bindings');
-    assert.match(api.clip(), /^OL1-/, 'binding manager must start the selected target');
+    const request = await waitForManualOffer();
+    assert.deepEqual(request.offer.allowedScopes, ['project']);
+    request.close();
   };
-  for (const [wrong, expected] of [[alternateSite, /站点.*不符/], [wrongProject, /项目.*不符/]]) {
+  for (const wrong of [alternateSite, wrongProject]) {
     await openSavedBinding();
     await tab.goto(wrong + '?project');
     await tab.waitForFunction(() => !!window.fixture);
     remote = await tab.evaluate(() => window.fixture.model.getSnapshot());
-    const rejected = await pair(true, true, true);
-    assert.match(api.errors.pop(), expected);
+    const rejected = await openPanel();
+    // Before the peer is trusted, the offer omits target IDs. Selecting an
+    // incompatible project must still fail before requesting approval.
+    const candidate = await waitForManualOffer();
+    const url = new URL(wrong);
+    let asked = false;
+    await assert.rejects(candidate.connect({
+      site: url.origin, projectId: url.pathname.split('/').at(-1), scope: 'project',
+    }, async () => { asked = true; return true; }, async () => assert.fail('wrong target sent a project request'), () => {}));
+    candidate.close();
+    assert.equal(asked, false, 'wrong target must be rejected before approval');
+    assert.equal(await rejected.locator('#confirm').isHidden(), true, 'a different project cannot be confirmed');
+    assert.notEqual(api.model()?.connected, true, 'wrong target must not start a session');
     assert.deepEqual(await readFile(oldRecord), oldBytes, 'wrong target must preserve the old binding');
     await rejected.close();
     await api.run('Disconnect');
@@ -979,25 +887,17 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
   const declined = await pair(true);
   assert.match(api.warnings.at(-1).message, /已有同步绑定/);
   assert.deepEqual(await readFile(oldRecord), oldBytes);
-  await declined.close();
-  await until(() => !api.model()?.connected, () => 'declined migration did not disconnect');
+  await disconnect(declined);
   api.accept(true);
   api.pairing(() => undefined);
   await openSavedBinding();
-  const rejectedScope = await browser.newPage();
-  rejectedScope.on('console', (msg) => messages.push(msg.text()));
-  await rejectedScope.goto('chrome-extension://' + extensionId + '/pair.html#' + id);
-  await rejectedScope.locator('input[name="scope"][value="single"]').check();
-  const migrationCode = api.clip();
-  await rejectedScope.fill('#code', migrationCode);
-  await rejectedScope.locator('form button').click();
-  await rejectedScope.waitForFunction(() => /整个项目/.test(document.querySelector('#status').textContent), undefined, { timeout: 5000 });
-  assert.equal(await rejectedScope.locator('input[name="scope"][value="single"]').isChecked(), true,
-    'single-file selection must not silently become a project migration');
+  const rejectedScope = await openPanel();
+  await rejectedScope.waitForFunction(() =>
+    document.querySelector('input[name="scope"][value="project"]').checked &&
+    document.querySelector('input[name="scope"][value="single"]').disabled);
   assert.deepEqual(await readFile(oldRecord), oldBytes, 'rejecting a disallowed scope must preserve the old mapping');
-  await rejectedScope.locator('input[name="scope"][value="project"]').check();
-  await rejectedScope.fill('#code', migrationCode);
-  await rejectedScope.locator('form button').click();
+  await chooseConnection(rejectedScope);
+  await confirmConnection(rejectedScope);
   await until(() => /已检查|尚未配对/.test(api.model()?.state), () => [messages, api.errors].flat().join());
   assert.equal(await rejectedScope.locator('input[name="scope"][value="project"]').isChecked(), true);
   const cancelled = rejectedScope;
@@ -1088,7 +988,7 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
   const backupNames = (await readdir(siteDir)).filter((name) => /^\d{13}-.*\.json$/.test(name));
   assert.ok(backupNames.length > 0, 'uncertain operation retains a pre-write backup');
   const backupBytes = await Promise.all(backupNames.map((name) => readFile(join(siteDir, name))));
-  await cancelled.close();
+  await disconnect(cancelled);
   await until(() => !api.model()?.connected, () => 'offline restart did not disconnect');
   api.pick(undefined);
   api.accept(false);
@@ -1126,7 +1026,7 @@ test('packaged Chrome ↔ packaged VSIX, offline CM6 and real disk · ' + origin
   await api.run('Review', 'main.tex');
   assert.equal(remote, localAtReset, 'an explicitly reviewed push still works');
   assert.equal(await readFile(join(otherRoot, 'main.tex'), 'utf8'), localAtReset);
-  await restarted.close();
+  await disconnect(restarted);
   assert.deepEqual(messages, []);
 });
 }

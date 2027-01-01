@@ -109,9 +109,10 @@ export async function activate(context: v.ExtensionContext) {
   let pauseRequested = false,
     inFlight: Promise<Report> | undefined;
   let sessionGeneration: string | undefined;
-  function display(state: string, description?: string) {
+  function display(state: string, description?: string, inspectedAt?: number) {
     sidebar.state = state;
     sidebar.detail = description;
+    sidebar.inspectedAt = inspectedAt;
     sidebar.refresh();
     if (sidebar.b) {
       const count = sidebar.conflictCount();
@@ -132,27 +133,63 @@ export async function activate(context: v.ExtensionContext) {
     }
   }
   display('未连接');
-  const browser = new BrowserUI(home, context.extensionUri, (model) => {
+  const browser = new BrowserUI(home, context.extensionUri, (model, detail) => {
     sidebar.browser = model;
-    if (model) {
+    if (model && !model.passive) {
       sidebar.refresh();
       bar.text = '$(browser) ' + model.source + ' · ' + model.state;
       bar.tooltip = model.detail;
       bar.command = command('browserCheck');
       bar.show();
-    } else {
-      const detail = '断开仅结束会话，已保存的项目配对保留，可在「管理绑定」解除。未核验操作需重新连接检查。';
-      display('浏览器已断开', detail);
-      if (active) void v.window.showInformationMessage(detail);
-    }
-  }, async () => {
+    } else if (!store && !folderInvalid) display(detail ? '浏览器已断开' : '未连接', detail);
+    else sidebar.refresh();
+  }, context.secrets, () => workspaceRoot, async () => {
     if (folderChanging) throw Error('正在选择同步文件夹，请稍后重试。');
     await validateFolder();
     if (folderChanging) throw Error('正在选择同步文件夹，请稍后重试。');
-  });
+  }, () => refreshBrowser());
   context.subscriptions.push(browser);
   let gitConnecting = false;
   let transferOpen = false;
+  let automaticHolds = 0;
+  let automaticTimer: ReturnType<typeof setTimeout> | undefined;
+  let automaticRefreshing = false;
+  let refreshRequested = false;
+  function refreshBrowser(delay = 0) {
+    if (!active || !workspaceRoot) return;
+    if (automaticRefreshing) {
+      refreshRequested = true;
+      return;
+    }
+    if (automaticTimer) clearTimeout(automaticTimer);
+    automaticTimer = setTimeout(async () => {
+      automaticTimer = undefined;
+      automaticRefreshing = true;
+      const selected = root;
+      const allowed = () => active && selected === root && !folderInvalid && !folderChanging &&
+        !automaticHolds && !gitConnecting && !transferOpen && !store && !context.workspaceState.get(key);
+      let retry = false;
+      try {
+        if (selected && allowed()) retry = await browser.refreshAutomatic(selected, allowed);
+      } catch {
+        // Invalid records or an unavailable listener cannot authorize a
+        // session. Manual connect remains available in the sidebar.
+        browser.stopWaiting();
+        retry = true;
+      } finally {
+        automaticRefreshing = false;
+        if (refreshRequested) {
+          refreshRequested = false;
+          refreshBrowser();
+        } else if (retry && allowed()) {
+          // Another window can change an on-disk binding. Refresh infrequently
+          // and always validate it again before accepting a browser.
+          refreshBrowser(60_000);
+        }
+      }
+    }, delay);
+    automaticTimer.unref();
+  }
   async function validateFolder() {
     if (!workspaceRoot) throw Error('请在桌面 VS Code 中打开一个可信的本地文件夹。');
     if (folderInvalid) throw Error('同步文件夹不可用，请重新选择。');
@@ -165,7 +202,7 @@ export async function activate(context: v.ExtensionContext) {
         folderInvalid = true;
         sidebar.folder = { relative: folderRelative, invalid: true };
         schedule?.dispose();
-        browser.dispose();
+        browser.closeSession();
         display('同步文件夹不可用', '请选择原文件夹或重新选择同步文件夹。原绑定和备份保留。');
       }
       throw Error('同步文件夹不可用，请重新选择。');
@@ -474,12 +511,53 @@ export async function activate(context: v.ExtensionContext) {
       },
     });
   };
-  async function inspect(s: Store) {
+  async function readDifferences(s: Store) {
     await validateFolder();
-    const result = await withProgress('读取最新差异', async () => (await engine(s)).run({ inspect: true }));
+    return withProgress('读取最新差异', async () => (await engine(s)).run({ inspect: true }));
+  }
+  async function inspect(s: Store) {
+    const result = await readDifferences(s);
     sidebar.rows = result.rows;
     sidebar.refresh();
     return result;
+  }
+  let gitChecking = false;
+  async function checkGitDifferences(s: Store) {
+    const idle = () => active && store === s && !folderChanging && !folderInvalid &&
+      !gitConnecting && !transferOpen && !pauseRequested && !inFlight;
+    if (!idle() || gitChecking) throw Error('请等待当前操作结束，再检查差异。');
+
+    gitChecking = true;
+    try {
+      const before = await s.config();
+      if (!idle() || !before || before.root !== root || bindingGeneration(before) !== sessionGeneration)
+        throw Error('项目状态已变化，请重新检查。');
+      sidebar.b = before;
+      sidebar.rows = [];
+      display('正在检查差异…');
+      await v.commands.executeCommand('overleafSync.files.focus');
+      if (!idle()) throw Error('项目状态已变化，请重新检查。');
+      if (before.pending) throw Error('上次同步尚待核对，请查看原项目的待核验记录和写前备份。');
+
+      const result = await readDifferences(s);
+      const after = await s.config();
+      if (!idle() || JSON.stringify(after) !== JSON.stringify(before))
+        throw Error('项目状态已变化，请重新检查。');
+      sidebar.rows = result.rows;
+      const compared = result.rows.flatMap((row) => row.review ? [row.review] : []);
+      const changed = compared.filter((review) => review.local !== review.remote).length;
+      const unchecked = result.rows.length - compared.length;
+      const summary = [
+        changed ? changed + ' 对有差异' : compared.length ? '已比较文件一致' : '',
+        unchecked ? unchecked + ' 对未比较' : '',
+      ].filter(Boolean).join(' · ');
+      display((summary || '尚未配对') + (before.paused ? ' · 已暂停' : ''), undefined, Date.now());
+    } catch (error) {
+      if (idle() && sidebar.state === '正在检查差异…') display('检查失败', message(error));
+      throw error;
+    } finally {
+      gitChecking = false;
+    }
   }
   async function navigate(id: string, at?: Location) {
     try {
@@ -504,9 +582,18 @@ export async function activate(context: v.ExtensionContext) {
       void v.window.showErrorMessage('Overleaf · ' + message(e));
     }
   }
+  const holdsAutomatic = new Set([
+    'connect', 'browserConnect', 'browserProject', 'selectFolder', 'bindings', 'restart',
+    'browserDisconnect', 'transfer',
+  ]);
   const register = (name: string, fn: (arg?: string) => Promise<unknown>) => {
     context.subscriptions.push(
       v.commands.registerCommand(command(name), async (arg?: string) => {
+        const hold = holdsAutomatic.has(name);
+        if (hold) {
+          automaticHolds++;
+          browser.stopWaiting();
+        }
         try {
           if (name === 'selectFolder' && workspaceRoot) return await fn();
           if (folderChanging) throw Error('正在选择同步文件夹，请稍后重试。');
@@ -523,6 +610,8 @@ export async function activate(context: v.ExtensionContext) {
         } catch (e) {
           if (e instanceof StaleBindingError) return;
           void v.window.showErrorMessage('Overleaf · ' + message(e));
+        } finally {
+          if (hold && --automaticHolds === 0) refreshBrowser();
         }
       }),
     );
@@ -589,7 +678,7 @@ export async function activate(context: v.ExtensionContext) {
         });
       }
       schedule?.dispose();
-      if (wasBrowser) browser.dispose();
+      if (wasBrowser) browser.closeSession();
       // clearGitSession clears only this workspace's pointers. In particular,
       // it never modifies a missing, rebound, or newer-generation Git record.
       if (oldStore) await clearGitSession();
@@ -619,6 +708,7 @@ export async function activate(context: v.ExtensionContext) {
     sidebar.b = undefined;
     sidebar.rows = [];
     display('未连接');
+    refreshBrowser();
   }
   async function disconnectGitFor(action: string): Promise<false | { target?: string; switching: boolean }> {
     if (gitConnecting) throw Error('Git 连接正在建立，请完成或取消后再继续。');
@@ -677,8 +767,10 @@ export async function activate(context: v.ExtensionContext) {
   async function connectBrowser(project: boolean) {
     const result = await disconnectGitFor('浏览器连接');
     if (!result) return;
-    return browser.connect(root, project, undefined,
-      result.target ? { site: CLOUD, projectId: result.target } : undefined, result.switching);
+    return browser.connect(root, project, {
+      only: result.target ? { site: CLOUD, projectId: result.target } : undefined,
+      forcePreview: result.switching,
+    });
   }
   register('browserConnect', () => connectBrowser(false));
   register('browserProject', () => connectBrowser(true));
@@ -699,9 +791,9 @@ export async function activate(context: v.ExtensionContext) {
       const fresh = browser.bindingIdentity;
       if (!fresh || fresh.site !== identity.site || fresh.projectId !== identity.projectId)
         throw Error('浏览器连接已变化，请重新检查。');
-      browser.dispose();
-      await browser.connect(root, true, undefined, { site: identity.site, projectId: identity.projectId }, true, true);
-      void v.window.showInformationMessage('完成 Chrome 项目配对后，请再次打开“文件传输”。');
+      browser.closeSession();
+      await browser.connect(root, true, { only: identity, forcePreview: true, forceProject: true });
+      void v.window.showInformationMessage('完成 Chrome 项目连接后，请再次打开“文件传输”。');
       return;
     }
     transferOpen = true;
@@ -724,8 +816,9 @@ export async function activate(context: v.ExtensionContext) {
       if (restart && binding.root !== root) throw Error('请先打开绑定原来的本地目录。');
       if (binding.kind === 'browser') {
         if (!allowedSite(binding.site)) throw Error('此站点不受当前版本支持，可继续查看记录。');
-        await browser.connect(root, true, restart ? undefined : binding,
-          restart ? { site: binding.site, projectId: binding.projectId } : undefined);
+        await browser.connect(root, true, restart
+          ? { only: binding, forceProject: true }
+          : { expected: binding });
         return;
       }
       gitConnecting = true;
@@ -747,7 +840,7 @@ export async function activate(context: v.ExtensionContext) {
       if (released.kind === 'browser' && identity &&
           released.root === identity.root && released.site === identity.site &&
           released.projectId === identity.projectId)
-        browser.dispose();
+        browser.closeSession();
     }, transfer, async (target) => {
       if (gitConnecting) throw Error('Git 连接正在建立，请等待完成或取消后重试。');
       const identity = browser.bindingIdentity;
@@ -778,16 +871,16 @@ export async function activate(context: v.ExtensionContext) {
   register('browserArchive', () => browser.write('archive'));
   register('browserBackups', () => browser.history());
   register('browserDisconnect', async (intent) => {
-    if (intent !== 'reconnect') return browser.dispose();
     if (browser.working) throw Error('当前操作尚未完成，请稍后重新连接。');
-    const identity = browser.bindingIdentity;
-    const project = !!sidebar.browser?.project;
-    browser.dispose();
-    if (!identity) {
-      void v.window.showInformationMessage('旧连接已断开。请点击「浏览器连接项目」，重新复制配对码。');
-      return;
+    if (intent !== 'reconnect') {
+      if (browser.active && !sidebar.browser?.connected) return browser.closeSession();
+      return browser.disconnect(root);
     }
-    await browser.connect(root, project, undefined, { site: identity.site, projectId: identity.projectId });
+    if (!browser.active) {
+      if (await browser.resume(root)) return;
+      return connectBrowser(true);
+    }
+    await browser.reconnect(root);
   });
   async function disconnectBrowserForGit(): Promise<string | undefined> {
     if (store || context.workspaceState.get(key))
@@ -839,7 +932,7 @@ export async function activate(context: v.ExtensionContext) {
         throw Error('当前项目出现待核验操作，请重新选择切换。');
     }
     if (!unchanged()) throw Error('浏览器连接已变化，请重新检查。');
-    browser.dispose();
+    browser.closeSession();
     return projectId;
   }
   register('connect', async () => {
@@ -868,6 +961,14 @@ export async function activate(context: v.ExtensionContext) {
     if (browser.active) return browser.trigger();
     ready();
     await schedule!.trigger();
+  });
+  register('check', async () => {
+    if (gitConnecting || transferOpen) throw Error('请等待当前操作结束，再检查差异。');
+    if (browser.active) return browser.check('inspect');
+    if (store) return checkGitDifferences(store);
+    if (sidebar.browser?.passive === 'waiting') throw Error('正在等待对应的 Chrome 项目页，请打开原项目。');
+    if (sidebar.browser?.passive === 'paused') throw Error('浏览器连接已断开，请重新连接后检查差异。');
+    throw Error('请先连接 Overleaf Git 或浏览器项目，再检查差异。');
   });
   register('manage', async () => {
     const s = ready(),
@@ -1051,6 +1152,7 @@ export async function activate(context: v.ExtensionContext) {
     dispose() {
       active = false;
       schedule?.dispose();
+      clearTimeout(automaticTimer);
     },
   });
   const folders = v.workspace.workspaceFolders;
@@ -1089,4 +1191,7 @@ export async function activate(context: v.ExtensionContext) {
   if (id && !folderInvalid) await start(id, context.workspaceState.get<string>(generationKey) ?? 'legacy').catch((e) => {
     if (!(e instanceof StaleBindingError)) display('无法恢复绑定', message(e));
   });
+  const secretsChanged = context.secrets.onDidChange?.(() => refreshBrowser());
+  if (secretsChanged) context.subscriptions.push(secretsChanged);
+  refreshBrowser();
 }

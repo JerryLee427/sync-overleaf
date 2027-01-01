@@ -68,7 +68,10 @@ function describe(a: Attempt) {
   ].join('\n');
 }
 // Only fixed labels and sanitized values from the site enter the panel or clipboard.
+export type NavigationSummary = { navigation: string; failure?: { title: string; text: string } };
 export class NavigationLog {
+  private summary: NavigationSummary = { navigation: '暂无切换' };
+  constructor(private publish: (summary: NavigationSummary) => void = () => {}) {}
   stage: Stage = '开始批次';
   attempt: Attempt | undefined;
   private since = performance.now();
@@ -79,6 +82,7 @@ export class NavigationLog {
     this.since = performance.now();
     this.failed = false;
     this.attempt = undefined;
+    this.summary = { navigation: '暂无切换' };
     this.stage = '开始批次';
     this.record('idle');
   }
@@ -95,12 +99,11 @@ export class NavigationLog {
       Math.round(performance.now() - this.since) +
       ' ms';
     const text = [header, this.attempt ? describe(this.attempt) : '未发起打开请求'].join('\n');
-    document.querySelector('#navigation')!.textContent = text;
+    this.summary = { ...this.summary, navigation: text };
     if (failed) {
       this.failed = true;
-      document.querySelector('#failureTitle')!.textContent = '最近切换失败 · ' + reasons[reason];
-      document.querySelector('#failure')!.textContent = text;
-      document.querySelector<HTMLElement>('#failureBox')!.hidden = false;
+      this.summary.failure = { title: '最近切换失败 · ' + reasons[reason], text };
     }
+    this.publish(this.summary);
   }
 }

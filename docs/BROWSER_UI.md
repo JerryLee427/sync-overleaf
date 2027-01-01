@@ -8,10 +8,12 @@
 
 0.5.0 的独立文件配对页应区分本地与网页文件，支持查看、调整并确认映射。文件对比页固定显示本地和网页路径，浏览器同步方向可在页面中选择，写入前仍须确认和备份。Git 合并页固定显示两侧来源和实际路径，宽屏左右排列，窄屏上下排列时各区块仍显示来源。正文滚动后路径栏仍可见。浏览器连接显示当前站点，避免混淆第三方平台与 Overleaf 官网。新界面的线上验证范围见[验收记录](../vscode/TESTING.md)。
 
-Chrome 首屏明确项目、文档、配对输入、连接状态和服务器摘要。连接后提醒保留两页。完整诊断可展开，失败摘要单独保留。测试浅色、深色、窄屏和侧栏高对比模式，检查溢出、状态排序、按钮路由与键盘焦点。
+Chrome 连接页首屏显示站点、项目、文档、连接状态和服务器摘要。待确认时显示工作区与连接范围，初次授权时显示比对标识。多个候选应当能明确选择。已连接时，关闭连接页后仍应保留原论文页的连接。完整诊断可展开，失败摘要单独保留。
+
+VS Code 侧栏在等待、正在检查、已检查和本次已断开时应显示不同状态。前一次的检查结果不得冒充本次结果。任一端主动断开后，提供明确的手动恢复入口。测试浅色、深色、窄屏和侧栏高对比模式时，检查溢出、状态排序、按钮路由与键盘焦点。
 
 在仓库根目录执行 `npm run package:pair`，再执行 `node vscode/test/browser-ui.mjs`。需要 Playwright Chromium，可通过 PLAYWRIGHT_BROWSERS_PATH 指定缓存。测试仅使用离线样本，在输出的临时目录查看渲染图。执行 `npm run test:pair` 核对实际配对、命令与读写。
 
 0.5.0 的离线示例包括[文件对比浅色](testing/vscode-0.5.0/compare-light.png)、[文件对比深色](testing/vscode-0.5.0/compare-dark.png)、[文件配对浅色](testing/vscode-0.5.0/pairing-light.png)、[文件配对深色](testing/vscode-0.5.0/pairing-dark.png)、[文件配对窄屏](testing/vscode-0.5.0/pairing-narrow.png)和 [Git 审阅](testing/vscode-0.5.0/review-980.png)。
 
-0.4.1 的离线混合状态示例（左为 Git，右为第三方平台）见 [172 px 浅色](testing/vscode-0.4.1/mixed-172-light.png) 和 [276 px 深色](testing/vscode-0.4.1/mixed-276-dark.png)，配对页见 [Chrome 浅色示例](testing/vscode-0.4.1/chrome-820-light.png)。只复测侧栏可执行 `node vscode/test/browser-ui.mjs --sidebar-only`。
+历史截图中，0.4.1 的离线混合状态示例（左为 Git，右为第三方平台）见 [172 px 浅色](testing/vscode-0.4.1/mixed-172-light.png) 和 [276 px 深色](testing/vscode-0.4.1/mixed-276-dark.png)。[旧版 Chrome 配对页](testing/vscode-0.4.1/chrome-820-light.png)使用一次性配对码，仅供历史对照。只复测侧栏可执行 `node vscode/test/browser-ui.mjs --sidebar-only`。

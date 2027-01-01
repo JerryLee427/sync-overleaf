@@ -1,19 +1,22 @@
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
+import { assertConnectionTestPortsFree, isConnectionHealthCheck } from './port-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from '@playwright/test';
 import { browserSite } from '../../scripts/browser-site.mjs';
+import { chooseConnection, confirmConnection, memoryTrust, openConnectionPage } from './connect-fixture.mjs';
+
+beforeEach(assertConnectionTestPortsFree);
 
 const require = createRequire(new URL('../../vscode/package.json', import.meta.url));
 const { buildSync } = require('esbuild');
 const { unzipSync } = require('fflate');
 const version = require('./package.json').version;
-const extensionId = 'knfgfamcennaklfimocpikmclgjhnphe';
 const projectId = '1'.repeat(24);
 const mainId = '2'.repeat(24);
 const imageId = 'a'.repeat(24);
@@ -56,12 +59,17 @@ for (const origin of [browserSite(), 'https://www.overleaf.com']) {
         resolveDir: process.cwd(), loader: 'ts',
       },
       bundle: true, platform: 'node', format: 'cjs', write: false,
+      define: { __OVERLEAF_SYNC_ORIGIN__: JSON.stringify(browserSite()) },
     }).outputFiles[0].text;
     const module = { exports: {} };
     const { compileFunction } = await import('node:vm');
     compileFunction(output, ['module', 'exports', 'require'])(module, module.exports, require);
     let ready = false, disconnected = false;
-    const link = await module.exports.listen(() => { ready = true; }, () => { disconnected = true; }, ['project']);
+    const link = await module.exports.listen(() => { ready = true; }, () => { disconnected = true; }, ['project'], {
+      label: 'Fixture workspace', manual: true, targets: [{ site: origin, projectId }],
+      store: memoryTrust(), trustKey: 'fixture-' + randomUUID(), confirm: async () => true,
+    });
+    t.after(() => link.dispose());
     const browser = await chromium.launchPersistentContext(join(tmp, 'profile'), {
       ...(process.env.SYNC_TEST_BROWSER ? { executablePath: process.env.SYNC_TEST_BROWSER } : { channel: 'chromium' }),
       headless: true,
@@ -73,7 +81,6 @@ for (const origin of [browserSite(), 'https://www.overleaf.com']) {
       ],
     });
     t.after(async () => {
-      link.dispose();
       await browser.close();
       await rm(tmp, { recursive: true, force: true, maxRetries: 3 });
     });
@@ -92,6 +99,7 @@ for (const origin of [browserSite(), 'https://www.overleaf.com']) {
     await tab.exposeFunction('submitToFixture', () => {});
     await browser.route('**/*', async (route) => {
       const request = route.request();
+      if (isConnectionHealthCheck(request)) return route.continue();
       const url = request.url();
       const parsed = new URL(url);
       const isFreshRead = /^\?_overleaf_sync=[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(parsed.search);
@@ -163,10 +171,9 @@ for (const origin of [browserSite(), 'https://www.overleaf.com']) {
     }, { folder: folderId, image: imageId, digest: hash(imageBytes) });
     const worker = browser.serviceWorkers()[0] ?? await browser.waitForEvent('serviceworker');
     const tabId = await worker.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0].id);
-    const pair = await browser.newPage();
-    await pair.goto('chrome-extension://' + extensionId + '/pair.html#' + tabId);
-    await pair.locator('#code').fill(link.code);
-    await pair.locator('form button').click();
+    const pair = await openConnectionPage(browser, tabId);
+    await chooseConnection(pair);
+    await confirmConnection(pair);
     await until(() => ready, () => 'Project pairing failed: ' + disconnected);
     assert.throws(() => module.exports.browserAssetRemote({ ...link, scope: 'single' }, projectId), /整个浏览器项目/,
       'single-file authorization must not grant access to project attachments');

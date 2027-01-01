@@ -69,7 +69,7 @@ export class BindingGuard {
     if (!match || match.revision !== expected.revision || match.pending)
       throw Error('所选旧绑定已变化或待核验，请重新打开绑定管理。');
   }
-  async prepare(site: string, id: string, allowTransfer = true) {
+  async prepare(site: string, id: string, intent: 'interactive' | 'single' | 'automatic' = 'interactive') {
     this.valid(site, id);
     await this.assertExpected(site, id);
     if (this.current) {
@@ -80,6 +80,9 @@ export class BindingGuard {
     }
     const all = await listBindings(this.home);
     const conflicts = bindingConflicts(all, this.root, site, id);
+    if (intent === 'automatic' && (conflicts.length || !all.some((r) =>
+      r.kind === 'browser' && r.root === this.root && r.site === site && r.projectId === id)))
+      throw stale();
     if (conflicts.some((r) => r.pending)) {
       await v.window.showWarningMessage('旧绑定存在待核验记录，请先回到原目录核对。', {
         modal: true, detail: describe(this.root, site, id, conflicts),
@@ -87,7 +90,7 @@ export class BindingGuard {
       throw Error('旧绑定待核验，无法解除。请按提示打开原目录及备份记录。');
     }
     if (conflicts.length) {
-      if (!allowTransfer)
+      if (intent !== 'interactive')
         throw Error('此项目已有其他同步绑定，单文件连接不会解除现有配对。请在「管理绑定」中核对，或选择整个项目进行换绑。');
       const confirm = '解除旧绑定并继续';
       if ((await v.window.showWarningMessage('发现已有同步绑定，是否迁移到当前目录？', {
@@ -103,6 +106,7 @@ export class BindingGuard {
     }
     this.planned = { site, projectId: id, revision: await browserRevision(this.home, this.root, site, id),
       resetId: await browserResetId(this.home, this.root, site, id), gitReset: await gitResetId(this.home, this.root) };
+    if (intent === 'automatic' && !this.planned.revision) throw stale();
     return conflicts;
   }
   async finalize<T>(site: string, id: string, expected: BindingInfo[], save?: () => Promise<T>,
